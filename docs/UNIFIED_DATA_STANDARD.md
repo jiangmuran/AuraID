@@ -24,14 +24,14 @@
 
 ```json
 {
-  "entity_id": "student:73138",
+  "entity_id": "student:2026001",
   "entity_type": "student",
   "display_name": "Kim Minjun",
   "subtitle": "KIM MINJUN · Korea · IELTS",
   "status_text": "Studying",
   "fields_json": {
     "entity_type": "student",
-    "id": "73138",
+    "id": "2026001",
     "tags": "Korea|IELTS|Studying",
     "course_display": "IELTS Intensive",
     "tuition_display": "USD 4,200 · PAID"
@@ -102,10 +102,10 @@ X-Aura-Signature: <HMAC-SHA256>
   "schema": "aura-action-request/2",
   "action_id": "student_overview",
   "pack_id": "cia_campus",
-  "entity_id": "student:73138",
+  "entity_id": "student:2026001",
   "entity_type": "student",
   "params": {
-    "ref_code": "4262092"
+    "ref_code": "S2026001"
   }
 }
 ```

@@ -24,7 +24,7 @@ AuraID 定义了一套跨平台、与具体业务完全解耦的人脸特征库�
 | `model_id` | `"inspireface:Pikachu:4.0"` | **强校验模型指纹**，防止不同模型向量混用 |
 | `model_name` | `"Pikachu"` | InspireFace 模型包名 |
 | `embedding_dim` | `"512"` | 特征维度 |
-| `recommended_threshold` | `"0.48"` | 推荐余弦阈值 |
+| `recommended_threshold` | `"0.48"` | 推荐余弦阈值。用户未手动调过阈值时，App 采用当前库的该值（限定在 0.30 ~ 0.75，无效值按 0.48 处理） |
 | `built_at` | `"2026-12-31T05:00:00Z"` | UTC 构建时间 |
 | `schema_def` | `{...}` | 声明式 UI 展示规则 JSON（见第 2 节） |
 

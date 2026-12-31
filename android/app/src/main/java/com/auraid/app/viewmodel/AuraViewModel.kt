@@ -157,7 +157,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         activePack = res.packMeta ?: store.activeMeta(),
                         installedPacks = store.listInstalledPacks(),
-                        allEntities = store.allEntities()
+                        allEntities = store.allEntities(),
+                        threshold = store.similarityThreshold
                     )
                 }
                 showBanner(res.message, isError = false)
@@ -571,6 +572,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         activePack = outcome.packMeta,
                         installedPacks = store.listInstalledPacks(),
                         allEntities = store.allEntities(),
+                        threshold = store.similarityThreshold,
                         selectedMatch = null,
                         sheetExpanded = false,
                         busyMessage = null
@@ -599,6 +601,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         activePack = meta,
                         installedPacks = store.listInstalledPacks(),
                         allEntities = store.allEntities(),
+                        threshold = store.similarityThreshold,
                         selectedMatch = null,
                         sheetExpanded = false,
                         busyMessage = null
@@ -625,6 +628,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     activePack = nextActive,
                     installedPacks = store.listInstalledPacks(),
                     allEntities = store.allEntities(),
+                    threshold = store.similarityThreshold,
                     selectedMatch = null,
                     sheetExpanded = false
                 )
@@ -672,6 +676,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         activePack = res.packMeta ?: store.activeMeta(),
                         installedPacks = store.listInstalledPacks(),
                         allEntities = store.allEntities(),
+                        threshold = store.similarityThreshold,
                         busyMessage = null
                     )
                 }

@@ -47,10 +47,11 @@ class FacePackStore(private val context: Context) {
 
     fun getEntity(entityId: String): FaceEntity? = currentIndex?.entities?.get(entityId)
 
+    /** The user's own setting once they have moved the slider, otherwise what the active pack recommends. */
     var similarityThreshold: Float
-        get() = prefs.getFloat(KEY_THRESHOLD, 0.48f)
+        get() = prefs.getFloat(KEY_THRESHOLD, currentIndex?.meta?.recommendedThreshold ?: DEFAULT_THRESHOLD)
         set(value) {
-            prefs.edit().putFloat(KEY_THRESHOLD, value.coerceIn(0.30f, 0.75f)).apply()
+            prefs.edit().putFloat(KEY_THRESHOLD, value.coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)).apply()
         }
 
     var otaManifestUrl: String
@@ -485,7 +486,11 @@ class FacePackStore(private val context: Context) {
             revision = metaMap["revision"]?.toIntOrNull() ?: 1,
             modelId = metaMap["model_id"] ?: "inspireface:Pikachu:4.0",
             embeddingDim = metaMap["embedding_dim"]?.toIntOrNull() ?: 512,
-            recommendedThreshold = metaMap["recommended_threshold"]?.toFloatOrNull() ?: 0.48f,
+            // Packs may come from anywhere: a threshold of 0 or NaN would match every face.
+            recommendedThreshold = metaMap["recommended_threshold"]?.toFloatOrNull()
+                ?.takeUnless { it.isNaN() }
+                ?.coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)
+                ?: DEFAULT_THRESHOLD,
             builtAt = metaMap["built_at"] ?: "",
             entityCount = entityCount,
             embeddingCount = embCount,
@@ -557,6 +562,9 @@ class FacePackStore(private val context: Context) {
     }
 
     companion object {
+        const val DEFAULT_THRESHOLD = 0.48f
+        private const val MIN_THRESHOLD = 0.30f
+        private const val MAX_THRESHOLD = 0.75f
         private const val KEY_ACTIVE_PACK_ID = "active_pack_id"
         private const val KEY_THRESHOLD = "similarity_threshold"
         private const val KEY_OTA_URL = "ota_manifest_url"

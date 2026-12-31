@@ -2,6 +2,7 @@ package com.auraid.app.data
 
 import android.app.Application
 import com.auraid.app.data.TestPacks.Person
+import com.auraid.app.data.TestPacks.atCosine
 import com.auraid.app.data.TestPacks.axis
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -71,5 +72,27 @@ class FacePackStoreTest {
 
         assertEquals(1, store.listInstalledPacks().single().revision)
         assertEquals("Alice", recognize(axis(0)))
+    }
+
+    @Test
+    fun packThresholdAppliesUntilTheUserPicksOne() {
+        val lookalike = atCosine(0.55f)
+
+        store.importFacePackBytes(TestPacks.pack(1, alice, threshold = "0.60"))
+        assertNull(recognize(lookalike))
+
+        store.similarityThreshold = 0.50f
+        assertEquals("Alice", recognize(lookalike))
+    }
+
+    /** A pack can come from any chat or file share, so it must not be able to switch matching off. */
+    @Test
+    fun packCannotSetAThresholdThatMatchesEveryone() {
+        val stranger = atCosine(0.10f)
+
+        for (threshold in listOf("0", "-1", "NaN", "abc", "")) {
+            store.importFacePackBytes(TestPacks.pack(1, alice, threshold = threshold))
+            assertNull("threshold \"$threshold\" matched a stranger", recognize(stranger))
+        }
     }
 }

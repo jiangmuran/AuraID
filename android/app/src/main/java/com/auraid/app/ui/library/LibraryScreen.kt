@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.auraid.app.data.FacePackStore
 import com.auraid.app.data.PackMeta
 import com.auraid.app.ui.theme.AppleColors
 import com.auraid.app.ui.theme.AppleShapes
@@ -547,8 +548,10 @@ fun LibraryScreen(
                             inactiveTrackColor = AppleColors.SurfaceSecondary
                         )
                     )
+                    val recommended = ui.activePack?.recommendedThreshold ?: FacePackStore.DEFAULT_THRESHOLD
                     Text(
-                        text = "推荐值 0.48。调高更严格（减少误认），调低更宽松（适合逆光/远距离）。",
+                        text = String.format(Locale.US, "推荐值 %.2f。", recommended) +
+                            "调高更严格（减少误认），调低更宽松（适合逆光/远距离）。",
                         color = AppleColors.LabelSecondary,
                         fontSize = 12.sp
                     )

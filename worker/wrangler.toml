@@ -2,11 +2,13 @@ name = "auraid-gateway"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
-# Scheduled check every 30 minutes for new photos / updated student & teacher records
+# Low-frequency scheduled check every 6 hours (read-only, minimal upstream footprint)
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["0 */6 * * *"]
 
 [vars]
+# Pluggable adapter: "campus" | "generic_rest" | "mock_demo"
+ADAPTER_ID = "campus"
 UPSTREAM_BASE_URL = "https://your-upstream-host.example.com"
 UPSTREAM_LOGIN_PATH = "/login_process.php"
 SESSION_TTL_SECONDS = "21600"

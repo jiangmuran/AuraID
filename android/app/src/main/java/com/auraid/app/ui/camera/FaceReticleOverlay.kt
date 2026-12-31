@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auraid.app.data.MatchResult
+import com.auraid.app.data.SchemaDef
 import com.auraid.app.engine.TrackedFace
 import com.auraid.app.ui.theme.AppleColors
 import com.auraid.app.ui.theme.AppleShapes
@@ -66,6 +67,7 @@ fun FaceReticleOverlay(
     faces: List<TrackedFace>,
     frameWidth: Int,
     frameHeight: Int,
+    schema: SchemaDef,
     selectedEntityId: String?,
     showDiagnostics: Boolean,
     onSelectMatch: (MatchResult) -> Unit,
@@ -106,10 +108,9 @@ fun FaceReticleOverlay(
                 val boxH = (bottom - top).coerceAtLeast(48f)
                 val match = face.match
                 val isSelected = match != null && match.entity.entityId == selectedEntityId
-                val typeAccent = if (match?.entity?.entityType == "teacher") {
-                    AppleColors.SystemBlue
-                } else {
-                    AppleColors.SystemGreen
+                val resolved = remember(match, schema) { match?.let { schema.resolveFor(it.entity) } }
+                val typeAccent = remember(resolved, match) {
+                    parseAccentColor(resolved?.accentColorHex, match?.entity?.entityType)
                 }
 
                 val bracketColor by animateColorAsState(
@@ -217,18 +218,17 @@ fun FaceReticleOverlay(
                             ) { onSelectMatch(match) }
                     )
 
-                    val typeTag = when (match.entity.entityType) {
-                        "teacher" -> "教师"
-                        "student" -> "学生"
-                        else -> null
+                    // 100% schema-driven metadata line (zero industry hardcoding!)
+                    val tagValues = remember(match, resolved) {
+                        val pre = match.entity.normalizedTags
+                        if (pre.isNotEmpty()) pre
+                        else (resolved?.tagKeys ?: emptyList()).mapNotNull { match.entity.fieldValue(it) }
                     }
-                    val metaLine = listOfNotNull(
-                        typeTag,
-                        match.entity.fieldValue("nationality") ?: match.entity.fieldValue("course_assigned"),
-                        match.entity.fieldValue("course_display") ?: match.entity.fieldValue("course_name")
-                            ?: match.entity.fieldValue("teaching_subjects")
-                            ?: match.entity.fieldValue("department")
-                    ).joinToString(" · ")
+                    val metaLine = (listOfNotNull(resolved?.typeLabel) + tagValues)
+                        .distinct()
+                        .take(3)
+                        .joinToString(" · ")
+                        .ifBlank { match.entity.subtitle ?: "" }
 
                     Column(
                         modifier = Modifier

@@ -338,6 +338,7 @@ private fun CameraStage(
                 faces = ui.trackedFaces,
                 frameWidth = ui.frameWidth,
                 frameHeight = ui.frameHeight,
+                schema = ui.activePack?.schemaDef ?: SchemaDef.defaultSchema(),
                 selectedEntityId = ui.selectedMatch?.entity?.entityId,
                 showDiagnostics = ui.showDiagnostics,
                 onSelectMatch = onSelectMatch,

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -50,7 +52,9 @@ import com.auraid.app.ui.theme.AppleShapes
 import com.auraid.app.ui.theme.TabularNumStyle
 
 /**
- * Apple-style horizontal Action Bar (squircle buttons, ZERO capsules) + live Action response renderer.
+ * Apple HIG renderer for all 6 universal `aura-response/2` blocks:
+ *  - metrics, progress, key_values, table, timeline, notice
+ * Completely industry-agnostic and zero-capsule design.
  */
 @Composable
 fun ActionModeSection(
@@ -65,7 +69,6 @@ fun ActionModeSection(
     if (actions.isEmpty()) return
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Horizontal row of crisp squircle action buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -117,7 +120,6 @@ fun ActionModeSection(
             }
         }
 
-        // Error card
         AnimatedVisibility(
             visible = error != null && !loading,
             enter = fadeIn() + expandVertically(),
@@ -156,7 +158,6 @@ fun ActionModeSection(
             }
         }
 
-        // Structured Action Response (action-response/1)
         AnimatedVisibility(
             visible = response != null,
             enter = fadeIn() + expandVertically(),
@@ -169,7 +170,6 @@ fun ActionModeSection(
                         .padding(top = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Header + refresh
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -210,53 +210,158 @@ fun ActionModeSection(
                         }
                     }
 
-                    // KPI Metric Tiles
-                    if (response.metrics.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            response.metrics.take(4).forEach { m ->
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(AppleShapes.Tile)
-                                        .background(Color.White.copy(alpha = 0.07f))
-                                        .border(0.5.dp, AppleColors.HairlineBorder, AppleShapes.Tile)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = m.label,
-                                        color = AppleColors.LabelSecondary,
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = m.value,
-                                        color = toneColor(m.tone),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        style = TabularNumStyle,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Blocks (key_values, table, timeline)
                     response.blocks.forEach { block ->
                         when (block) {
+                            is ActionBlock.Metrics -> ActionMetricsBlockView(block)
+                            is ActionBlock.Progress -> ActionProgressBlockView(block)
                             is ActionBlock.KeyValues -> ActionKeyValuesBlockView(block)
                             is ActionBlock.Table -> ActionTableBlockView(block)
                             is ActionBlock.Timeline -> ActionTimelineBlockView(block)
+                            is ActionBlock.Notice -> ActionNoticeBlockView(block)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ActionMetricsBlockView(block: ActionBlock.Metrics) {
+    Column {
+        if (block.title.isNotBlank()) {
+            Text(
+                text = block.title,
+                color = AppleColors.LabelSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 4.dp, bottom = 5.dp)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            block.items.take(4).forEach { m ->
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(AppleShapes.Tile)
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .border(0.5.dp, AppleColors.HairlineBorder, AppleShapes.Tile)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = m.label,
+                        color = AppleColors.LabelSecondary,
+                        fontSize = 10.5.sp,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = m.value,
+                        color = toneColor(m.tone),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TabularNumStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionProgressBlockView(block: ActionBlock.Progress) {
+    Column {
+        if (block.title.isNotBlank()) {
+            Text(
+                text = block.title,
+                color = AppleColors.LabelSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 4.dp, bottom = 5.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(AppleShapes.Card)
+                .background(AppleColors.SurfaceElevated)
+                .border(0.5.dp, Color.White.copy(alpha = 0.08f), AppleShapes.Card)
+                .padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            block.items.forEach { item ->
+                val barColor = toneColor(item.tone)
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = item.label,
+                            color = AppleColors.LabelPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (!item.detail.isNullOrBlank()) {
+                            Text(
+                                text = item.detail,
+                                color = AppleColors.LabelSecondary,
+                                fontSize = 12.sp,
+                                style = TabularNumStyle
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(item.ratio.coerceIn(0.02f, 1f))
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(barColor)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionNoticeBlockView(block: ActionBlock.Notice) {
+    val accent = toneColor(block.tone)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppleShapes.Tile)
+            .background(accent.copy(alpha = 0.12f))
+            .border(0.5.dp, accent.copy(alpha = 0.40f), AppleShapes.Tile)
+            .padding(horizontal = 13.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = block.title,
+            color = accent,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = block.body,
+            color = AppleColors.LabelPrimary,
+            fontSize = 12.5.sp
+        )
     }
 }
 
@@ -465,6 +570,6 @@ private fun toneColor(tone: String): Color = when (tone.lowercase()) {
     "positive" -> AppleColors.SystemGreen
     "warning" -> AppleColors.SystemOrange
     "danger" -> AppleColors.SystemRed
-    "accent" -> AppleColors.SystemBlue
+    "accent", "info" -> AppleColors.SystemBlue
     else -> AppleColors.LabelPrimary
 }

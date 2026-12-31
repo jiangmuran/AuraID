@@ -1,6 +1,6 @@
+import { resolveAdapter } from "./adapters/registry";
 import { sha256Hex } from "./auth";
 import type { Env } from "./types";
-import { UpstreamClient } from "./upstream";
 
 const R2_PREFIX = "packs/";
 const KV_FINGERPRINT_KEY = "sync:upstream_fingerprint";
@@ -129,26 +129,16 @@ export async function runScheduledUpstreamCheck(env: Env): Promise<{ changed: bo
   const checkedAt = new Date().toISOString();
   await env.AURA_KV.put(KV_LAST_CHECK_KEY, checkedAt);
 
-  if (!env.UPSTREAM_USERNAME || !env.UPSTREAM_PASSWORD) {
+  const adapter = resolveAdapter(env);
+  if (!adapter.checkUpstreamFingerprint) {
+    return { changed: false, fingerprint: "adapter-no-cron" };
+  }
+  const fp = await adapter.checkUpstreamFingerprint(env);
+  if (!fp) {
     return { changed: false, fingerprint: "skipped-no-credentials" };
   }
 
-  const upstream = new UpstreamClient(env);
-  const studentsRes = await upstream.fetchJson<any>("/api/get-students.php");
-  const rows: any[] = Array.isArray(studentsRes?.data)
-    ? studentsRes.data
-    : Array.isArray(studentsRes?.students)
-      ? studentsRes.students
-      : [];
-
-  const summaryLines = rows
-    .map((r) => `${r.student_id ?? r.id}:${r.st_status ?? ""}:${r.attached_file ?? r.student_photo ?? ""}:${r.updated_at ?? ""}`)
-    .sort()
-    .join("\n");
-
-  const fp = await sha256Hex(new TextEncoder().encode(summaryLines));
   const prevFp = await env.AURA_KV.get(KV_FINGERPRINT_KEY);
-
   if (prevFp === fp) {
     return { changed: false, fingerprint: fp };
   }

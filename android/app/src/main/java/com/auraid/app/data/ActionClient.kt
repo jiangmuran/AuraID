@@ -8,8 +8,9 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Executes live Action queries against the AuraID Cloudflare Worker with
- * HMAC-SHA256 authentication and per-entity/action TTL caching.
+ * Executes live Action queries strictly through the configured Cloudflare Worker Edge Gateway.
+ * Phone NEVER touches raw upstream endpoints or transmits raw upstream DB rows — only sends
+ * opaque normalized identifiers and receives standardized `aura-response/2` UI blocks.
  */
 class ActionClient(private val store: FacePackStore) {
 
@@ -44,22 +45,24 @@ class ActionClient(private val store: FacePackStore) {
             "请先在「特征库与同步」中配置 Cloudflare Worker 网关地址"
         }
 
-        val endpoint = if (action.endpoint.startsWith("http://") || action.endpoint.startsWith("https://")) {
-            action.endpoint
-        } else {
-            val rel = if (action.endpoint.startsWith("/")) action.endpoint else "/${action.endpoint}"
-            "$base$rel"
+        // Enforce strict gateway routing: relative endpoints always resolve against the Cloudflare Worker
+        require(!action.endpoint.startsWith("http://") && !action.endpoint.startsWith("https://")) {
+            "安全策略：Action 只能通过 Cloudflare Worker 相对路径转发，禁止直连上游地址"
         }
+        val rel = if (action.endpoint.startsWith("/")) action.endpoint else "/${action.endpoint}"
+        val endpoint = "$base$rel"
+
+        val paramsObj = JSONObject()
+        entity.refCode?.let { paramsObj.put("ref_code", it) }
 
         val payload = JSONObject().apply {
+            put("schema", "aura-action-request/2")
             put("action_id", action.id)
             put("pack_id", store.activeMeta()?.packId ?: "")
             put("entity_id", entity.entityId)
             put("entity_type", entity.entityType ?: "")
             put("raw_id", entity.rawId)
-            val fieldsObj = JSONObject()
-            entity.fields.forEach { (k, v) -> fieldsObj.put(k, v) }
-            put("fields", fieldsObj)
+            put("params", paramsObj)
         }
         val bodyBytes = payload.toString().toByteArray(Charsets.UTF_8)
 
@@ -94,7 +97,7 @@ class ActionClient(private val store: FacePackStore) {
                 throw IllegalStateException("密钥认证失败 ($code)，请检查访问密钥")
             }
             val parsed = runCatching { ActionResponse.parse(text) }.getOrElse {
-                throw IllegalStateException("网关返回异常 ($code): ${text.take(120)}")
+                throw IllegalStateException("边缘网关返回格式异常 ($code)")
             }
             if (!parsed.ok) {
                 throw IllegalStateException(parsed.error ?: "查询失败 ($code)")

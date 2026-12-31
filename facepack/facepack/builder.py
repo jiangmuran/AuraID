@@ -88,6 +88,49 @@ def _extract_photo_list(rec: Dict[str, Any], photo_col: Optional[str]) -> List[s
     return []
 
 
+SENSITIVE_DROP_KEYS = {
+    "password", "passwd", "pin_code", "push_token", "device_id", "user_agent",
+    "secret", "token", "access_token", "refresh_token", "api_key",
+    "passport_copy_path", "invoice_copy_path", "flight_ticket_copy_path",
+    "documents_path", "invoice_student_path", "invoice_agency_path",
+}
+
+
+def _collect_allowed_keys_for_type(schema_def: Dict[str, Any], entity_type: Optional[str]) -> Optional[set]:
+    """Return whitelisted field keys declared by schema_def (strictly excluding raw DB dumps)."""
+    et_map = schema_def.get("entity_types") or {}
+    cfg = et_map.get(entity_type) if (entity_type and entity_type in et_map) else schema_def
+    allowed = set()
+    for list_key in ("highlight_fields", "summary_fields"):
+        for item in cfg.get(list_key) or []:
+            if isinstance(item, dict) and item.get("key"):
+                allowed.add(item["key"])
+    for sec in cfg.get("sections") or []:
+        for item in sec.get("fields") or []:
+            if isinstance(item, dict) and item.get("key"):
+                allowed.add(item["key"])
+    for k in cfg.get("tag_keys") or []:
+        allowed.add(k)
+    for k in (schema_def.get("primary_label"), schema_def.get("secondary_label")):
+        if k:
+            allowed.add(k)
+    return allowed if allowed else None
+
+
+def _build_tags_str(rec: Dict[str, Any], schema_def: Dict[str, Any], entity_type: Optional[str]) -> Optional[str]:
+    if clean_str(rec.get("tags")):
+        return clean_str(rec.get("tags"))
+    et_map = schema_def.get("entity_types") or {}
+    cfg = et_map.get(entity_type) if (entity_type and entity_type in et_map) else schema_def
+    tag_keys = cfg.get("tag_keys") or [f.get("key") for f in (cfg.get("highlight_fields") or []) if isinstance(f, dict)]
+    vals = []
+    for k in tag_keys[:3]:
+        v = clean_str(rec.get(k))
+        if v and v not in vals:
+            vals.append(v)
+    return "|".join(vals) if vals else None
+
+
 def _resolve_field(rec: Dict[str, Any], preferred: Optional[str], fallbacks: Tuple[str, ...]) -> Optional[str]:
     if preferred and clean_str(rec.get(preferred)):
         return clean_str(rec.get(preferred))
@@ -187,19 +230,28 @@ def build_facepack(
             subtitle = None
         status_text = _resolve_field(rec, status_col, ("status_text", "st_status", "status"))
         updated_at = clean_str(rec.get("updated_at")) or now_iso
+        entity_type = clean_str(rec.get("entity_type"))
 
+        allowed_keys = _collect_allowed_keys_for_type(schema_def, entity_type) if schema_path else None
         fields: Dict[str, str] = {}
         for k, v in rec.items():
-            if k in RESERVED_PHOTO_KEYS:
+            if k in RESERVED_PHOTO_KEYS or k.lower() in SENSITIVE_DROP_KEYS:
+                continue
+            if allowed_keys is not None and k not in allowed_keys:
                 continue
             cv = clean_str(v)
             if cv is not None:
                 fields[k] = cv
         fields.setdefault("id", eid)
-        if clean_str(rec.get("entity_type")):
-            fields["entity_type"] = str(rec["entity_type"]).strip()
+        if entity_type:
+            fields["entity_type"] = entity_type
         if clean_str(rec.get("raw_id")):
             fields["raw_id"] = str(rec["raw_id"]).strip()
+        if clean_str(rec.get("ref_code")):
+            fields["ref_code"] = str(rec["ref_code"]).strip()
+        tags_str = _build_tags_str(rec, schema_def, entity_type)
+        if tags_str:
+            fields["tags"] = tags_str
         fields_json = json.dumps(fields, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
         photo_rels = _extract_photo_list(rec, photo_col)

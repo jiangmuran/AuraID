@@ -19,6 +19,7 @@ AuraID/
 ├── README.md                     # 本说明文档
 ├── LICENSE                       # Apache-2.0
 ├── docs/
+│   ├── UNIFIED_DATA_STANDARD.md  # AuraID v2 统一跨行业数据标准规范 (`aura-schema/2` & `aura-response/2`)
 │   ├── FACEPACK_SPEC.md          # .facepack / .facepatch / manifest.json 完整规范
 │   ├── IMAGE_PREPROCESSING.md    # 多系统图片预处理标准与质检指南
 │   ├── WORKER_AND_ACTIONS.md     # Action 实时查询协议与 Cloudflare Worker 部署指南

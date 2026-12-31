@@ -1,12 +1,10 @@
+import { anonymousEdgeFetch } from "./core/http";
 import type { Env } from "./types";
 
 const KV_SESSION_KEY = "upstream:session_cookie";
 
 /**
- * Anonymous edge HTTP client to upstream backend:
- *  - Strictly omits Referer, Origin, and client IP headers (referrerPolicy: "no-referrer")
- *  - Authenticates via POST /login_process.php using Worker Secrets
- *  - Caches PHPSESSID in KV and auto-re-authenticates once on 401/Unauthorized/redirect
+ * Session-authenticated anonymous upstream client using Cloudflare edge fetch (zero Referer).
  */
 export class UpstreamClient {
   private readonly baseUrl: string;
@@ -19,22 +17,10 @@ export class UpstreamClient {
     this.sessionTtl = Math.max(600, Number(env.SESSION_TTL_SECONDS || "21600"));
   }
 
-  private cleanHeaders(extra?: Record<string, string>): Headers {
-    const h = new Headers({
-      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      "Accept": "application/json, text/plain, */*",
-      "Accept-Language": "en-US,en;q=0.9",
-    });
-    if (extra) {
-      for (const [k, v] of Object.entries(extra)) {
-        if (k.toLowerCase() === "referer" || k.toLowerCase() === "origin") continue;
-        h.set(k, v);
-      }
-    }
-    return h;
-  }
-
   private async loginAndCacheCookie(): Promise<string> {
+    if (!this.baseUrl) {
+      throw new Error("UPSTREAM_BASE_URL is not configured");
+    }
     if (!this.env.UPSTREAM_USERNAME || !this.env.UPSTREAM_PASSWORD) {
       throw new Error("UPSTREAM_USERNAME / UPSTREAM_PASSWORD secrets are not configured");
     }
@@ -42,24 +28,22 @@ export class UpstreamClient {
     form.set("username", this.env.UPSTREAM_USERNAME);
     form.set("password", this.env.UPSTREAM_PASSWORD);
 
-    const resp = await fetch(`${this.baseUrl}${this.loginPath}`, {
+    const resp = await anonymousEdgeFetch(`${this.baseUrl}${this.loginPath}`, {
       method: "POST",
-      headers: this.cleanHeaders({ "Content-Type": "application/x-www-form-urlencoded" }),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
       redirect: "manual",
-      // @ts-ignore CF Workers supports referrerPolicy
-      referrerPolicy: "no-referrer",
     });
 
     const location = resp.headers.get("Location") || "";
     if (location.includes("error=")) {
-      throw new Error(`Upstream login rejected (${location})`);
+      throw new Error("Upstream authentication rejected");
     }
 
     const setCookie = resp.headers.get("Set-Cookie") || "";
     const match = setCookie.match(/PHPSESSID=([^;]+)/i);
     if (!match) {
-      throw new Error(`Upstream login did not return PHPSESSID (status ${resp.status})`);
+      throw new Error(`Upstream session not established (HTTP ${resp.status})`);
     }
     const cookie = `PHPSESSID=${match[1]}`;
     await this.env.AURA_KV.put(KV_SESSION_KEY, cookie, { expirationTtl: this.sessionTtl });
@@ -94,22 +78,24 @@ export class UpstreamClient {
         extraHeaders["Content-Type"] = "application/x-www-form-urlencoded";
       }
 
-      const resp = await fetch(`${this.baseUrl}${pathAndQuery}`, {
+      const resp = await anonymousEdgeFetch(`${this.baseUrl}${pathAndQuery}`, {
         method,
-        headers: this.cleanHeaders(extraHeaders),
+        headers: extraHeaders,
         body,
         redirect: "manual",
-        // @ts-ignore CF Workers supports referrerPolicy
-        referrerPolicy: "no-referrer",
       });
 
       const loc = resp.headers.get("Location") || "";
-      if (resp.status === 401 || resp.status === 403 || (resp.status >= 300 && resp.status < 400 && loc.includes("login"))) {
+      if (
+        resp.status === 401 ||
+        resp.status === 403 ||
+        (resp.status >= 300 && resp.status < 400 && loc.includes("login"))
+      ) {
         if (requireAuth && attempt === 0) {
           await this.env.AURA_KV.delete(KV_SESSION_KEY);
           continue;
         }
-        throw new Error(`Upstream authentication failed (${resp.status}) on ${pathAndQuery}`);
+        throw new Error(`Upstream authorization failed (${resp.status})`);
       }
 
       const text = await resp.text();
@@ -121,7 +107,7 @@ export class UpstreamClient {
           await this.env.AURA_KV.delete(KV_SESSION_KEY);
           continue;
         }
-        throw new Error(`Upstream returned non-JSON on ${pathAndQuery}: ${text.slice(0, 140)}`);
+        throw new Error("Upstream returned non-JSON payload");
       }
 
       if (
@@ -139,6 +125,6 @@ export class UpstreamClient {
       return parsed as T;
     }
 
-    throw new Error(`Upstream request failed after retry: ${pathAndQuery}`);
+    throw new Error("Upstream request failed after retry");
   }
 }

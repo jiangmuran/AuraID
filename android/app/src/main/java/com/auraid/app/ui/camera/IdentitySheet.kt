@@ -456,21 +456,12 @@ fun EntityFullSections(
                 list.add(sec.title to items)
             }
         }
-
-        // Catch-all for any unmapped raw keys so literally ALL information is visible
-        val skipDerived = setOf(
-            "entity_type", "raw_id", "id",
-            "course_display", "agency_display", "study_time_display", "period_display",
-            "tuition_display", "tuition_fee_fmt", "dormitory_fee_fmt", "other_fees_fmt",
-            "discount_fmt", "total_fee_fmt", "net_fee_fmt", "unpaid_fee_fmt",
-            "payment_status_display", "room_display", "birthday_date",
-            "arrival_date_fmt", "departure_date_fmt", "is_aa_display"
-        )
-        val extras = entity.fields.entries
-            .filter { (k, v) -> k !in seen && k !in skipDerived && v.isNotBlank() }
-            .map { (k, v) -> k to v }
-        if (extras.isNotEmpty()) {
-            list.add("其他原始字段" to extras)
+        // Only render normalized schema sections (zero raw DB column leakage on mobile)
+        if (list.isEmpty()) {
+            val fallback = entity.fields.entries
+                .filter { (k, v) -> k !in setOf("entity_type", "raw_id", "ref_code", "tags") && v.isNotBlank() }
+                .map { (k, v) -> k to v }
+            if (fallback.isNotEmpty()) list.add("基础档案" to fallback)
         }
         list
     }

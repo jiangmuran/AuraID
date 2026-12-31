@@ -27,6 +27,7 @@ data class EntityTypeSchema(
     val typeKey: String,
     val label: String,
     val accentColorHex: String?,
+    val tagKeys: List<String>,
     val summaryFields: List<FieldSpec>,
     val sections: List<SectionSpec>,
     val actions: List<ActionSpec>
@@ -36,6 +37,7 @@ data class ResolvedEntitySchema(
     val typeLabel: String?,
     val accentColorHex: String?,
     val secondaryLabel: String?,
+    val tagKeys: List<String>,
     val summaryFields: List<FieldSpec>,
     val sections: List<SectionSpec>,
     val actions: List<ActionSpec>
@@ -58,6 +60,7 @@ data class SchemaDef(
                 typeLabel = typed.label,
                 accentColorHex = typed.accentColorHex,
                 secondaryLabel = secondaryLabel,
+                tagKeys = typed.tagKeys,
                 summaryFields = typed.summaryFields.ifEmpty { summaryFields },
                 sections = typed.sections.ifEmpty { sections },
                 actions = typed.actions.ifEmpty { actions }
@@ -67,6 +70,7 @@ data class SchemaDef(
                 typeLabel = null,
                 accentColorHex = null,
                 secondaryLabel = secondaryLabel,
+                tagKeys = highlightFields.map { it.key },
                 summaryFields = summaryFields,
                 sections = sections,
                 actions = actions
@@ -86,10 +90,19 @@ data class SchemaDef(
                     while (keys.hasNext()) {
                         val k = keys.next()
                         val tObj = typesObj.optJSONObject(k) ?: continue
+                        val tKeys = buildList {
+                            val arr = tObj.optJSONArray("tag_keys")
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                                }
+                            }
+                        }
                         typesMap[k] = EntityTypeSchema(
                             typeKey = k,
                             label = tObj.optString("label", k),
                             accentColorHex = tObj.optString("accent_color").takeIf { it.isNotBlank() },
+                            tagKeys = tKeys,
                             summaryFields = parseFields(tObj.optJSONArray("summary_fields")),
                             sections = parseSections(tObj.optJSONArray("sections")),
                             actions = parseActions(tObj.optJSONArray("actions"))
@@ -196,9 +209,25 @@ data class FaceEntity(
     val entityType: String?
         get() = fields["entity_type"]?.takeIf { it.isNotBlank() }
 
+    /** Industry-neutral raw identifier: uses explicit raw_id or strips generic `<type>:` prefix. */
     val rawId: String
-        get() = fields["raw_id"]?.takeIf { it.isNotBlank() }
-            ?: entityId.removePrefix("stu:").removePrefix("tch:")
+        get() {
+            val explicit = fields["raw_id"]?.takeIf { it.isNotBlank() }
+            if (explicit != null) return explicit
+            val colon = entityId.indexOf(':')
+            return if (colon >= 0 && colon < entityId.lastIndex) entityId.substring(colon + 1) else entityId
+        }
+
+    val refCode: String?
+        get() = fields["ref_code"]?.takeIf { it.isNotBlank() }
+
+    /** Pre-normalized tags from `.facepack` ("tag1|tag2|tag3"). */
+    val normalizedTags: List<String>
+        get() = fields["tags"]
+            ?.split("|")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
 
     fun fieldValue(key: String): String? = fields[key]?.takeIf { it.isNotBlank() }
 
@@ -231,16 +260,33 @@ data class ImportOutcome(
     val packMeta: PackMeta
 )
 
-// --- Universal Action Response Protocol (action-response/1) ---
+// --- Unified AuraID v2 Response Protocol (`aura-response/2`, backward-compatible with `action-response/1`) ---
 
 data class ActionMetric(
     val label: String,
     val value: String,
-    val tone: String = "neutral" // neutral | positive | warning | danger | accent
+    val tone: String = "neutral"
+)
+
+data class ActionProgressItem(
+    val label: String,
+    val detail: String?,
+    val ratio: Float,
+    val tone: String = "accent"
 )
 
 sealed class ActionBlock {
     abstract val title: String
+
+    data class Metrics(
+        override val title: String,
+        val items: List<ActionMetric>
+    ) : ActionBlock()
+
+    data class Progress(
+        override val title: String,
+        val items: List<ActionProgressItem>
+    ) : ActionBlock()
 
     data class KeyValues(
         override val title: String,
@@ -257,6 +303,12 @@ sealed class ActionBlock {
         override val title: String,
         val events: List<TimelineEvent>
     ) : ActionBlock()
+
+    data class Notice(
+        override val title: String,
+        val body: String,
+        val tone: String = "info"
+    ) : ActionBlock()
 }
 
 data class TimelineEvent(
@@ -272,15 +324,54 @@ data class ActionResponse(
     val title: String,
     val subtitle: String?,
     val fetchedAt: String,
-    val metrics: List<ActionMetric>,
     val blocks: List<ActionBlock>,
     val error: String? = null
 ) {
     companion object {
         fun parse(jsonStr: String): ActionResponse {
-            val obj = JSONObject(jsonStr)
-            val metrics = buildList {
-                val arr = obj.optJSONArray("metrics") ?: return@buildList
+            val root = JSONObject(jsonStr)
+            val isV2 = root.optString("schema") == "aura-response/2"
+            val ok = root.optBoolean("ok", false)
+
+            if (isV2) {
+                val source = root.optJSONObject("source")
+                val fetchedAt = source?.optString("fetched_at") ?: ""
+                val errObj = root.optJSONObject("error")
+                val errMsg = errObj?.optString("message")?.takeIf { it.isNotBlank() && it != "null" }
+                val data = root.optJSONObject("data")
+                val blocks = parseBlocks(data?.optJSONArray("blocks"))
+                return ActionResponse(
+                    ok = ok,
+                    actionId = data?.optString("action_id") ?: "",
+                    title = data?.optString("title") ?: "",
+                    subtitle = data?.optString("subtitle")?.takeIf { it.isNotBlank() && it != "null" },
+                    fetchedAt = fetchedAt,
+                    blocks = blocks,
+                    error = errMsg
+                )
+            }
+
+            // Backward compatibility with action-response/1
+            val blocks = ArrayList<ActionBlock>()
+            val topMetrics = parseMetrics(root.optJSONArray("metrics"))
+            if (topMetrics.isNotEmpty()) {
+                blocks.add(ActionBlock.Metrics("", topMetrics))
+            }
+            blocks.addAll(parseBlocks(root.optJSONArray("blocks")))
+            return ActionResponse(
+                ok = ok,
+                actionId = root.optString("action_id"),
+                title = root.optString("title"),
+                subtitle = root.optString("subtitle").takeIf { it.isNotBlank() && it != "null" },
+                fetchedAt = root.optString("fetched_at"),
+                blocks = blocks,
+                error = root.optString("error").takeIf { it.isNotBlank() && it != "null" }
+            )
+        }
+
+        private fun parseMetrics(arr: JSONArray?): List<ActionMetric> {
+            if (arr == null) return emptyList()
+            return buildList {
                 for (i in 0 until arr.length()) {
                     val m = arr.optJSONObject(i) ?: continue
                     add(
@@ -292,12 +383,38 @@ data class ActionResponse(
                     )
                 }
             }
-            val blocks = buildList {
-                val arr = obj.optJSONArray("blocks") ?: return@buildList
+        }
+
+        private fun parseBlocks(arr: JSONArray?): List<ActionBlock> {
+            if (arr == null) return emptyList()
+            return buildList {
                 for (i in 0 until arr.length()) {
                     val b = arr.optJSONObject(i) ?: continue
                     val title = b.optString("title")
                     when (b.optString("type")) {
+                        "metrics" -> {
+                            val items = parseMetrics(b.optJSONArray("items"))
+                            if (items.isNotEmpty()) add(ActionBlock.Metrics(title, items))
+                        }
+                        "progress" -> {
+                            val pArr = b.optJSONArray("items")
+                            val items = buildList {
+                                if (pArr != null) {
+                                    for (j in 0 until pArr.length()) {
+                                        val p = pArr.optJSONObject(j) ?: continue
+                                        add(
+                                            ActionProgressItem(
+                                                label = p.optString("label"),
+                                                detail = p.optString("detail").takeIf { it.isNotBlank() && it != "null" },
+                                                ratio = p.optDouble("ratio", 0.0).toFloat().coerceIn(0f, 1f),
+                                                tone = p.optString("tone", "accent")
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            if (items.isNotEmpty()) add(ActionBlock.Progress(title, items))
+                        }
                         "key_values" -> {
                             val itemsArr = b.optJSONArray("items")
                             val items = buildList {
@@ -349,19 +466,22 @@ data class ActionResponse(
                             }
                             if (events.isNotEmpty()) add(ActionBlock.Timeline(title, events))
                         }
+                        "notice" -> {
+                            val body = b.optString("body")
+                            if (body.isNotBlank()) {
+                                add(
+                                    ActionBlock.Notice(
+                                        title = title.ifBlank { "提示" },
+                                        body = body,
+                                        tone = b.optString("tone", "info")
+                                    )
+                                )
+                            }
+                        }
+                        // Unknown future block types are gracefully ignored for forward compatibility
                     }
                 }
             }
-            return ActionResponse(
-                ok = obj.optBoolean("ok", false),
-                actionId = obj.optString("action_id"),
-                title = obj.optString("title"),
-                subtitle = obj.optString("subtitle").takeIf { it.isNotBlank() && it != "null" },
-                fetchedAt = obj.optString("fetched_at"),
-                metrics = metrics,
-                blocks = blocks,
-                error = obj.optString("error").takeIf { it.isNotBlank() && it != "null" }
-            )
         }
     }
 }

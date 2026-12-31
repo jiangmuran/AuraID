@@ -1,0 +1,4 @@
+employee_id,name,english_name,department,title,status,office,email,phone,photo_files
+E1001,林知夏,Alice Lin,工程研发部,高级客户端工程师,在职,上海 A-12F,alice@example.com,138-0000-1001,E1001_front.jpg;E1001_glasses.jpg
+E1002,陈墨,Marcus Chen,产品设计部,交互设计负责人,在职,上海 A-10F,marcus@example.com,138-0000-1002,E1002.jpg
+E1003,佐藤悠,Haruka Sato,国际业务部,客户成功经理,出差中,东京 3F,haruka@example.com,+81-90-0000-1003,E1003.jpg

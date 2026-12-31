@@ -22,9 +22,9 @@ AuraID/
 │   ├── UNIFIED_DATA_STANDARD.md  # AuraID v2 统一跨行业数据标准规范 (`aura-schema/2` & `aura-response/2`)
 │   ├── FACEPACK_SPEC.md          # .facepack / .facepatch / manifest.json 完整规范
 │   ├── IMAGE_PREPROCESSING.md    # 多系统图片预处理标准与质检指南
-│   ├── WORKER_AND_ACTIONS.md     # Action 实时查询协议与 Cloudflare Worker 部署指南
+│   ├── WORKER_AND_ACTIONS.md     # 远程网关协议规范与可选参考实现指南
 │   └── DEBUGGING.md              # 端到端调试手册（阈值调优、旋转校准、ADB 日志、OTA 联调）
-├── worker/                       # Cloudflare Worker 边缘代理（无 Referer 匿名转发 + R2 差分同步 + Cron 检测）
+├── worker/                       # 可选 Serverless 边缘网关参考实现（纯通用 generic_rest + mock_demo，可替换为任意后端）
 ├── examples/
 │   ├── employee_roster/          # 企业员工 CSV + 自定义 schema.json 示例（含一人多照）
 │   ├── campus_roster/            # 校园学生 JSON + schema.json 示例

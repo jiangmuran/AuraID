@@ -169,11 +169,11 @@ fun LibraryScreen(
                 }
             }
 
-            // Section 2: Cloudflare Worker Gateway (Action Mode + Scheduled Authenticated Sync)
-            AppleSection(title = "云端网关 · Action 实时查询与定时同步") {
+            // Section 2: Remote Gateway (Action Mode + Scheduled Authenticated Sync)
+            AppleSection(title = "远程网关 · Action 实时查询与定时同步") {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "Cloudflare Worker 地址",
+                        text = "远程网关地址 (Gateway URL)",
                         color = AppleColors.LabelSecondary,
                         fontSize = 12.sp
                     )
@@ -188,7 +188,7 @@ fun LibraryScreen(
                     ) {
                         if (workerUrlInput.isEmpty()) {
                             Text(
-                                text = "https://auraid-gateway.your-name.workers.dev",
+                                text = "https://api.example.com",
                                 color = AppleColors.LabelTertiary,
                                 fontSize = 13.5.sp
                             )
@@ -280,7 +280,7 @@ fun LibraryScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "保存并从 Worker 同步",
+                                text = "保存并从网关同步",
                                 color = Color.White,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -303,7 +303,7 @@ fun LibraryScreen(
                             fontSize = 15.sp
                         )
                         Text(
-                            text = "锁定人脸后自动通过 Worker 拉取学业总览/在教学生",
+                            text = "锁定人脸后自动通过远程网关拉取实时扩展信息",
                             color = AppleColors.LabelSecondary,
                             fontSize = 12.sp
                         )

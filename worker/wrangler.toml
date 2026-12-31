@@ -2,21 +2,19 @@ name = "auraid-gateway"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
-# Low-frequency scheduled check every 6 hours (read-only, minimal upstream footprint)
+# Optional low-frequency scheduled upstream check (every 6 hours)
 [triggers]
 crons = ["0 */6 * * *"]
 
 [vars]
-# Pluggable adapter: "campus" | "generic_rest" | "mock_demo"
-ADAPTER_ID = "campus"
-UPSTREAM_BASE_URL = "https://your-upstream-host.example.com"
-UPSTREAM_LOGIN_PATH = "/login_process.php"
-SESSION_TTL_SECONDS = "21600"
+# Pluggable adapter: "mock_demo" (zero-config demo) | "generic_rest" (any HTTP/REST API)
+ADAPTER_ID = "mock_demo"
+UPSTREAM_BASE_URL = "https://upstream.example.com"
 ALLOWED_CLOCK_SKEW_SECONDS = "300"
+# Example for ADAPTER_ID = "generic_rest":
+# GENERIC_ACTION_ROUTES_JSON = '{"profile_live":{"path":"/api/v1/people/{id}","title":"Live Profile","fields":[{"label":"Department","json_path":"data.department"}]}}'
 
-# Bindings — create with:
-#   wrangler kv namespace create AURA_KV
-#   wrangler r2 bucket create auraid-packs
+# Optional KV & R2 bindings (replace IDs before deploying)
 [[kv_namespaces]]
 binding = "AURA_KV"
 id = "REPLACE_WITH_KV_NAMESPACE_ID"
@@ -25,10 +23,9 @@ id = "REPLACE_WITH_KV_NAMESPACE_ID"
 binding = "AURA_R2"
 bucket_name = "auraid-packs"
 
-# Secrets (set via `wrangler secret put <NAME>`, NEVER hardcode here):
-#   CLIENT_API_KEY       - Shared secret used by AuraID Android App (HMAC-SHA256 & X-Aura-Key)
-#   ADMIN_PUBLISH_KEY    - Secret used by CI / Python facepack publisher to upload to R2
-#   UPSTREAM_USERNAME    - Upstream admin portal username
-#   UPSTREAM_PASSWORD    - Upstream admin portal password
-#   BUILD_DISPATCH_URL   - Optional webhook or GitHub workflow_dispatch URL to trigger embedding build
-#   BUILD_DISPATCH_TOKEN - Optional Bearer token for BUILD_DISPATCH_URL
+# Secrets (set via `wrangler secret put <NAME>`, NEVER hardcode):
+#   CLIENT_API_KEY        - Shared secret used by AuraID mobile clients (HMAC-SHA256)
+#   ADMIN_PUBLISH_KEY     - Secret used by `facepack publish`
+#   UPSTREAM_BEARER_TOKEN - Optional Bearer token for generic_rest upstream APIs
+#   BUILD_DISPATCH_URL    - Optional webhook to trigger embedding rebuilds
+#   BUILD_DISPATCH_TOKEN  - Optional Bearer token for BUILD_DISPATCH_URL

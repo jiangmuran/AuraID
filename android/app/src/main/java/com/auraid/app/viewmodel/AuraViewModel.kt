@@ -464,7 +464,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         saveWorkerConfig(baseUrl, apiKey)
         val cleanBase = store.workerBaseUrl
         if (cleanBase.isBlank()) {
-            showBanner("请先填写 Cloudflare Worker 网关地址", isError = true)
+            showBanner("请先填写远程网关地址", isError = true)
             return
         }
         syncOta("$cleanBase/v1/sync/manifest.json")

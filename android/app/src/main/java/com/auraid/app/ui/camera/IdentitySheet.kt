@@ -321,13 +321,13 @@ fun LiveIdentitySheet(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Summary 2-column Apple Bento Grid (type-aware: student vs teacher)
+        // Summary 2-column Apple Bento Grid (schema-driven per entity type)
         val summaryPairs = remember(entity, resolved) {
             resolveSummaryPairs(entity, resolved)
         }
         BentoSummaryGrid(pairs = summaryPairs)
 
-        // Live Action Bar & Online Query Results (exams, attendance, schedule, teacher classes)
+        // Live Action Bar & Online Query Results (schema-driven)
         if (resolved.actions.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
             Column(
@@ -539,8 +539,5 @@ fun parseAccentColor(hex: String?, entityType: String?): Color {
             return Color(android.graphics.Color.parseColor(hex))
         }
     }
-    return when (entityType?.lowercase()) {
-        "teacher" -> AppleColors.SystemBlue
-        else -> AppleColors.SystemGreen
-    }
+    return AppleColors.SystemGreen
 }

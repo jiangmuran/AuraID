@@ -562,7 +562,7 @@ private fun actionIcon(name: String): ImageVector = when (name.lowercase()) {
     "grade", "exam", "score" -> Icons.Rounded.School
     "calendar", "attendance" -> Icons.Rounded.CalendarMonth
     "schedule", "timetable" -> Icons.Rounded.Schedule
-    "groups", "teacher", "students" -> Icons.Rounded.Groups
+    "groups", "people", "members" -> Icons.Rounded.Groups
     else -> Icons.Rounded.AutoAwesome
 }
 

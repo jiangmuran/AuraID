@@ -8,7 +8,7 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Executes live Action queries strictly through the configured Cloudflare Worker Edge Gateway.
+ * Executes live Action queries strictly through the configured AuraID Remote Gateway.
  * Phone NEVER touches raw upstream endpoints or transmits raw upstream DB rows — only sends
  * opaque normalized identifiers and receives standardized `aura-response/2` UI blocks.
  */
@@ -42,12 +42,12 @@ class ActionClient(private val store: FacePackStore) {
         val base = store.workerBaseUrl.trim().trimEnd('/')
         val apiKey = store.workerApiKey.trim()
         require(base.startsWith("http://") || base.startsWith("https://")) {
-            "请先在「特征库与同步」中配置 Cloudflare Worker 网关地址"
+            "请先在「特征库与同步」中配置远程网关地址"
         }
 
-        // Enforce strict gateway routing: relative endpoints always resolve against the Cloudflare Worker
+        // Enforce strict gateway routing: relative endpoints always resolve against the configured gateway
         require(!action.endpoint.startsWith("http://") && !action.endpoint.startsWith("https://")) {
-            "安全策略：Action 只能通过 Cloudflare Worker 相对路径转发，禁止直连上游地址"
+            "安全策略：Action 只能通过已配置的远程网关相对路径转发，禁止直连上游地址"
         }
         val rel = if (action.endpoint.startsWith("/")) action.endpoint else "/${action.endpoint}"
         val endpoint = "$base$rel"

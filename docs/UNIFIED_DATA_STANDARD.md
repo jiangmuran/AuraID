@@ -1,6 +1,6 @@
 # AuraID 统一数据标准规范 v2 (`aura-schema/2`)
 
-本规范定义了一套**行业无关、前后端统一、严格脱敏且高度可扩展**的数据契约，覆盖离线特征库（`.facepack`）、差分补丁（`.facepatch`）与在线实时查询（Cloudflare Worker `aura-response/2`）。
+本规范定义了一套**行业无关、网关平台无关、前后端统一且严格脱敏**的数据契约，覆盖离线特征库（`.facepack`）、差分补丁（`.facepatch`）与在线实时查询协议（`aura-response/2`）。
 
 ---
 
@@ -8,12 +8,12 @@
 
 1. **端云严格隔离，手机零触碰原始数据**：
    * 手机端**永远不直连**任何业务数据库或原始业务接口，也不存储未清洗的原始库表字段。
-   * 所有在线查询必须经由 **Cloudflare Worker 边缘网关** 以匿名节点发出（强制 `no-referrer`，剥离 `Referer` / `Origin` / 客户端 IP），并在边缘层完成数据清洗、脱敏与标准化后，再返回给手机端。
+   * 所有在线查询必须经由你自建或托管的 **匿名边缘/反向代理网关**（可使用任意技术栈实现：Go / Node.js / Python FastAPI / Rust / Nginx / 边缘无服务器函数等）发出，强制剥离 `Referer` / `Origin` / 客户端 IP，并在网关层完成清洗、脱敏与标准化后再返回给手机端。
 2. **单一语义视图模型，适配全行业**：
-   * 无论是学校（学生/教师）、企业（员工/外包/访客）、医疗（患者/医护）、酒店（VIP 会员）还是工厂（班组/安检），离线档案与在线 Action 全部共享同一套 **6 种原子视图块（`AuraBlock`）** 与 **声明式实体类型（`entity_types`）**。
-   * 客户端 App 零业务硬编码；新增行业或字段只需更新 `.facepack` 的 `schema_def` 与 Worker Adapter，无需发版客户端。
+   * 无论是企业（员工/外包/访客）、教育、医疗、酒店 VIP 还是工厂门禁，离线档案与在线 Action 全部共享同一套 **6 种原子视图块（`AuraBlock`）** 与 **声明式实体类型（`entity_types`）**。
+   * 客户端 App 零业务硬编码；新增行业或字段只需更新 `.facepack` 的 `schema_def` 与网关适配器，无需发版客户端。
 3. **前向兼容与命名空间扩展**：
-   * 所有结构均带 `schema` 版本号与可选 `extensions` 命名空间字典（如 `"ext.campus"`、`"ext.hr"`、`"ext.retail"`）。
+   * 所有结构均带 `schema` 版本号与可选 `extensions` 命名空间字典（如 `"ext.hr"`、`"ext.retail"`、`"ext.medical"`）。
    * 客户端遇到未知的未来 `block.type` 时静默忽略，确保旧版 App 永不崩溃。
 
 ---
@@ -24,17 +24,17 @@
 
 ```json
 {
-  "entity_id": "student:2026001",
-  "entity_type": "student",
-  "display_name": "Kim Minjun",
-  "subtitle": "KIM MINJUN · Korea · IELTS",
-  "status_text": "Studying",
+  "entity_id": "employee:E1001",
+  "entity_type": "employee",
+  "display_name": "Alice Lin",
+  "subtitle": "Engineering · Shanghai",
+  "status_text": "Active",
   "fields_json": {
-    "entity_type": "student",
-    "id": "2026001",
-    "tags": "Korea|IELTS|Studying",
-    "course_display": "IELTS Intensive",
-    "tuition_display": "USD 4,200 · PAID"
+    "entity_type": "employee",
+    "id": "E1001",
+    "tags": "Engineering|Shanghai|Active",
+    "department": "Engineering",
+    "office": "A-12F"
   }
 }
 ```
@@ -90,7 +90,7 @@
 
 ## 3. 统一网关请求与响应信封（`aura-response/2`）
 
-### 3.1 手机端 → Cloudflare Worker 请求（零原始字段外泄）
+### 3.1 手机端 → 远程网关请求（零原始字段外泄）
 
 ```http
 POST /v1/action/<action_id>
@@ -100,17 +100,17 @@ X-Aura-Signature: <HMAC-SHA256>
 
 {
   "schema": "aura-action-request/2",
-  "action_id": "student_overview",
-  "pack_id": "cia_campus",
-  "entity_id": "student:2026001",
-  "entity_type": "student",
+  "action_id": "hr_overview",
+  "pack_id": "acme_staff",
+  "entity_id": "employee:E1001",
+  "entity_type": "employee",
   "params": {
-    "ref_code": "S2026001"
+    "ref_code": "E1001"
   }
 }
 ```
 
-### 3.2 Cloudflare Worker → 手机端标准响应（`aura-response/2`）
+### 3.2 远程网关 → 手机端标准响应（`aura-response/2`）
 
 ```json
 {
@@ -118,60 +118,60 @@ X-Aura-Signature: <HMAC-SHA256>
   "request_id": "req_9f2c1a",
   "ok": true,
   "source": {
-    "gateway": "cloudflare-edge",
-    "adapter": "campus",
+    "gateway": "auraid-gateway",
+    "adapter": "generic_rest",
     "anonymized": true,
     "fetched_at": "2026-12-31T06:15:00Z",
-    "cache_ttl_sec": 180
+    "cache_ttl_sec": 600
   },
   "data": {
-    "action_id": "student_overview",
-    "title": "实时学业总览",
-    "subtitle": "经边缘节点匿名标准化",
+    "action_id": "hr_overview",
+    "title": "实时动态档案",
+    "subtitle": "经网关匿名标准化",
     "blocks": [
       {
         "type": "metrics",
         "title": "核心指标",
         "items": [
-          {"label": "出勤率", "value": "96.4%", "tone": "positive"},
-          {"label": "缺勤", "value": "2 节", "tone": "warning"},
-          {"label": "每日课时", "value": "8 节", "tone": "accent"}
+          {"label": "本月出勤", "value": "98.4%", "tone": "positive"},
+          {"label": "异常预警", "value": "0", "tone": "positive"},
+          {"label": "当前班次", "value": "日班 A", "tone": "accent"}
         ]
       },
       {
         "type": "progress",
-        "title": "修读进度",
+        "title": "周期进度",
         "items": [
-          {"label": "出勤达标率", "detail": "96.4% / 80%", "ratio": 0.964, "tone": "positive"}
+          {"label": "季度目标完成度", "detail": "82% / 100%", "ratio": 0.82, "tone": "positive"}
         ]
       },
       {
         "type": "table",
-        "title": "今日课程表",
-        "columns": ["节次", "时间", "教室 / 课程", "教师"],
+        "title": "今日排班",
+        "columns": ["时段", "时间", "地点 / 事项", "负责人"],
         "rows": [
-          ["P1", "08:00-08:45", "B201 · 1:1 Speaking", "T. LUCILLE"]
+          ["01", "09:00-10:30", "A301 · 项目评审", "Alice Lin"]
         ]
       },
       {
         "type": "timeline",
-        "title": "近期考勤",
+        "title": "近期通行记录",
         "events": [
-          {"date": "2026-12-30", "title": "出勤 8 · 缺勤 0", "detail": "全勤", "tone": "positive"}
+          {"date": "2026-12-30", "title": "正常签到", "detail": "东门主通道", "tone": "positive"}
         ]
       },
       {
         "type": "key_values",
-        "title": "入学测试",
+        "title": "扩展属性",
         "items": [
-          {"label": "听力 (L)", "value": "72"},
-          {"label": "阅读 (R)", "value": "68"}
+          {"label": "权限级别", "value": "L3 · 研发区"},
+          {"label": "直属主管", "value": "Marcus Chen"}
         ]
       },
       {
         "type": "notice",
-        "title": "教务提示",
-        "body": "本周期出勤表现优秀，无异常预警。",
+        "title": "状态提示",
+        "body": "权限与通行状态正常，无待处理提醒。",
         "tone": "positive"
       }
     ]
@@ -195,19 +195,14 @@ X-Aura-Signature: <HMAC-SHA256>
 
 ---
 
-## 5. Worker 插件化 Adapter 接入规范
+## 5. 网关平台无关与插件化 Adapter 规范
 
-在 `worker/src/adapters/` 新增任意行业适配器只需实现 `UpstreamAdapter` 接口：
+任何 HTTP 后端（Go / Python FastAPI / Node.js / Rust / Nginx / 无服务器边缘函数）只要实现以下 3 组标准接口，即可无缝对接 AuraID Android 客户端：
 
-```ts
-export interface UpstreamAdapter {
-  readonly id: string;
-  executeAction(req: AuraActionRequest, env: Env): Promise<AuraActionData>;
-  checkUpstreamFingerprint?(env: Env): Promise<string | null>;
-}
-```
+* `GET /v1/sync/manifest.json` & `GET /v1/sync/files/:name`（HMAC-SHA256 鉴权的 `.facepack` / `.facepatch` 分发）
+* `POST /v1/action/<action_id>`（HMAC-SHA256 鉴权的匿名实时查询，返回 `aura-response/2`）
+* `PUT /v1/admin/publish/:name`（供 `facepack publish` 原子发布新版特征库与补丁）
 
-内置 3 个开箱即用适配器（通过 `wrangler.toml` 的 `ADAPTER_ID` 切换）：
-1. **`campus`**：校园师生管理适配器（登录态缓存 + 成绩/考勤/课表/教师带教学生聚合）。
-2. **`generic_rest`**：零代码通用 REST 适配器，通过 `GENERIC_ACTION_ROUTES_JSON` 即可匿名转发并映射任意企业 HTTP API。
-3. **`mock_demo`**：内置多行业演示适配器（无需上游服务器即可验证全流程）。
+仓库中的 `worker/` 目录提供了一套开箱即用的 TypeScript 边缘网关参考实现，内置两个通用适配器（通过 `ADAPTER_ID` 切换）：
+1. **`mock_demo`**（默认）：零外部依赖的多行业演示适配器，部署即可验证 6 种视图块。
+2. **`generic_rest`**：零代码通用 REST 代理适配器，通过 `GENERIC_ACTION_ROUTES_JSON` 即可匿名无 Referer 转发并映射任意企业 HTTP API。

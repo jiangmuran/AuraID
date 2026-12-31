@@ -88,7 +88,7 @@ export function buildSuccessEnvelope(adapterId: string, data: AuraActionData): A
     request_id: `req_${crypto.randomUUID().slice(0, 12)}`,
     ok: true,
     source: {
-      gateway: "cloudflare-edge",
+      gateway: "auraid-gateway",
       adapter: adapterId,
       anonymized: true,
       fetched_at: new Date().toISOString(),
@@ -116,7 +116,7 @@ export function buildErrorEnvelope(
     request_id: `req_${crypto.randomUUID().slice(0, 12)}`,
     ok: false,
     source: {
-      gateway: "cloudflare-edge",
+      gateway: "auraid-gateway",
       adapter: adapterId,
       anonymized: true,
       fetched_at: new Date().toISOString(),

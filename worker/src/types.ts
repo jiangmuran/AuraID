@@ -4,19 +4,15 @@ export interface Env {
   AURA_KV: KVNamespace;
   AURA_R2: R2Bucket;
 
-  // Gateway & adapter selection ("campus" | "generic_rest" | "mock_demo")
+  // Gateway & adapter selection ("mock_demo" | "generic_rest" | custom)
   ADAPTER_ID?: string;
   UPSTREAM_BASE_URL?: string;
-  UPSTREAM_LOGIN_PATH?: string;
-  SESSION_TTL_SECONDS?: string;
   ALLOWED_CLOCK_SKEW_SECONDS?: string;
   GENERIC_ACTION_ROUTES_JSON?: string;
 
-  // Secrets (configured via `wrangler secret put`)
+  // Secrets
   CLIENT_API_KEY: string;
   ADMIN_PUBLISH_KEY: string;
-  UPSTREAM_USERNAME?: string;
-  UPSTREAM_PASSWORD?: string;
   UPSTREAM_BEARER_TOKEN?: string;
   BUILD_DISPATCH_URL?: string;
   BUILD_DISPATCH_TOKEN?: string;
@@ -98,7 +94,7 @@ export interface AuraResponseEnvelope {
   request_id: string;
   ok: boolean;
   source: {
-    gateway: "cloudflare-edge";
+    gateway: string;
     adapter: string;
     anonymized: true;
     fetched_at: string;

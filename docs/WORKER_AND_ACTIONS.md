@@ -1,97 +1,24 @@
-# Action 模式与 Cloudflare Worker 边缘网关指南
+# AuraID 远程网关与 Action 接入指南
 
-AuraID v1.2 引入了 **多实体类型特征库（如学生 + 教师同库识别）**、**声明式 Action 实时在线查询模式** 以及 **Cloudflare Worker 边缘代理与 R2 差分分发网关**。
-
----
-
-## 1. 整体架构
-
-```text
-[Android AuraID App]
-   │  HMAC-SHA256 (X-Aura-Timestamp + X-Aura-Signature)
-   ▼
-[Cloudflare Worker Edge] ───(R2 Bucket)───▶ manifest.json + *.facepack + *.facepatch
-   │                         (KV Store)  ──▶ Session Cookie 缓存 + 上游变更指纹
-   │  匿名边缘节点发出，严格无 Referer / 无 Origin
-   ▼
-[上游业务系统 API]  (登录、成绩、考勤、课表、教师带教学生、名单变更检测)
-   ▲
-   │  Cron Trigger 检测到新增/变更照片时触发
-[Python facepack Extractor (GitHub Actions / VPS / 本机)]
-   └── 提取 InspireFace Pikachu-t4.0 向量 → `facepack publish` 原子推送到 R2
-```
-
-> **为什么需要把特征提取放在 Python 节点而非 Worker 内部？**
-> Cloudflare Worker 运行在 V8 Isolate（128 MB 内存，不支持原生 C++ `libInspireFace.so`）。由 Worker Cron 负责高频匿名检测变更与状态记录，检测到照片变动时自动触发 `BUILD_DISPATCH_URL`（如 GitHub Actions 或你的 Python 节点）执行 `facepack build --base ...` 并通过 `facepack publish` 回传 R2，既保证 100% 比特一致的 `Pikachu-t4.0` 特征向量，又实现了零运维高可用边缘分发。
+AuraID 将手机客户端与任何后端基础设施彻底解耦。**无论你使用 Go、Python FastAPI、Node.js、Rust、自建 Nginx 还是 Cloudflare Workers 等任意边缘平台**，只需实现以下标准 HTTP 契约，即可为 AuraID 提供安全、匿名、带缓存的实时 Action 查询与差分 `.facepack` / `.facepatch` 同步。
 
 ---
 
-## 2. 通用 Action 数据模型（`action-response/1`）
+## 1. 标准网关 HTTP 契约（平台无关）
 
-### 2.1 在 `.facepack` 的 `schema_def` 中声明实体类型与 Action
-
-```json
-{
-  "entity_types": {
-    "student": {
-      "label": "学生",
-      "accent_color": "#30D158",
-      "summary_fields": [...],
-      "sections": [...],
-      "actions": [
-        {
-          "id": "student_overview",
-          "label": "学业总览",
-          "icon": "insights",
-          "endpoint": "/v1/action/student/overview",
-          "auto_fetch": true,
-          "cache_ttl_sec": 180
-        },
-        {
-          "id": "student_exams",
-          "label": "考试成绩",
-          "icon": "grade",
-          "endpoint": "/v1/action/student/exams",
-          "auto_fetch": false,
-          "cache_ttl_sec": 300
-        }
-      ]
-    },
-    "teacher": {
-      "label": "教师",
-      "accent_color": "#0A84FF",
-      "summary_fields": [...],
-      "sections": [...],
-      "actions": [
-        {
-          "id": "teacher_detail",
-          "label": "在教学生与详情",
-          "icon": "groups",
-          "endpoint": "/v1/action/teacher/detail",
-          "auto_fetch": true,
-          "cache_ttl_sec": 300
-        }
-      ]
-    }
-  }
-}
-```
-
-### 2.2 统一返回协议（`action-response/1`）
-
-任何后端只要按以下 JSON 结构返回，Android App 即可自动以 Apple 原生组件渲染：
-
-* `metrics[]`：顶部 KPI 指标卡（支持 `neutral` / `positive` / `warning` / `danger` / `accent` 色调）
-* `blocks[]`：支持 3 种通用视图块：
-  * `type: "key_values"` — iOS 分组键值卡片
-  * `type: "table"` — 课程表 / 考试成绩表
-  * `type: "timeline"` — 每日考勤时间线
+| 路由 | 鉴权 | 用途 |
+| --- | --- | --- |
+| `GET /health` | 公开 | 健康检查 |
+| `GET /v1/sync/manifest.json` | HMAC-SHA256 | 获取最新 `manifest.json`（含全量包与差分补丁链） |
+| `GET /v1/sync/files/:filename` | HMAC-SHA256 | 下载 `.facepack` 或 `.facepatch` |
+| `POST /v1/action/:action_id` | HMAC-SHA256 | 接收 `aura-action-request/2`，匿名代理上游并返回 `aura-response/2` |
+| `PUT /v1/admin/publish/:filename` | `Bearer <ADMIN_PUBLISH_KEY>` | 供 `facepack publish` 原子发布新版特征库与补丁 |
 
 ---
 
-## 3. 鉴权机制（防重放 HMAC-SHA256）
+## 2. 鉴权规范（防重放 HMAC-SHA256）
 
-App 对所有 `/v1/action/*` 与 `/v1/sync/*` 请求自动签名：
+客户端自动对所有 `/v1/sync/*` 与 `/v1/action/*` 请求附带签名头：
 
 ```text
 canonical = "${METHOD}\n${PATH}\n${UNIX_TIMESTAMP_SEC}\n${SHA256_HEX(BODY)}"
@@ -99,54 +26,46 @@ X-Aura-Timestamp: <UNIX_TIMESTAMP_SEC>
 X-Aura-Signature: HMAC_SHA256_HEX(CLIENT_API_KEY, canonical)
 ```
 
-Worker 校验时间窗口（默认 ±300 秒）并以常量时间比对签名；上游访问统一在 `worker/src/upstream.ts` 中使用 `referrerPolicy: "no-referrer"` 且剥离 `Referer` / `Origin` 请求头。
+网关校验时间戳窗口（建议 ±300s）并以常量时间比对签名；对上游系统发起转发时强制使用 `no-referrer` 且剥离 `Referer` / `Origin` / 客户端 IP，防止泄露终端来源。
 
 ---
 
-## 4. Cloudflare Worker 部署步骤
+## 3. 参考实现：`worker/`（可选 Serverless 模板）
+
+本仓库在 `worker/` 中附带了一套轻量的 TypeScript 边缘网关参考实现（以 Wrangler / KV / R2 为例），默认提供两个行业无关适配器：
+
+* **`mock_demo`**：零外部依赖演示适配器，直接返回 6 种通用视图块；
+* **`generic_rest`**：零代码 REST 代理，通过 `GENERIC_ACTION_ROUTES_JSON` 即可转发任意企业 API 并规范化为 `aura-response/2`。
+
+> 如果你的团队已有内部 K8s / FastAPI / Go 服务，可直接对照 `docs/UNIFIED_DATA_STANDARD.md` 在现有后端挂载上述 5 个路由，完全不依赖 Cloudflare。
+
+### 参考部署步骤（可选）
 
 ```bash
 cd worker
 npm install
-
-# 1. 创建 KV 与 R2 存储
 npx wrangler kv namespace create AURA_KV
 npx wrangler r2 bucket create auraid-packs
-
-# 2. 将生成的 KV id 与你的 UPSTREAM_BASE_URL 填入 wrangler.toml
-
-# 3. 写入敏感密钥（全部托管在 Cloudflare Secrets，切勿写入代码）
-npx wrangler secret put CLIENT_API_KEY        # 手机端 App 填写的访问密钥
-npx wrangler secret put ADMIN_PUBLISH_KEY     # facepack publish 上传密钥
-npx wrangler secret put UPSTREAM_USERNAME     # 后台登录账号
-npx wrangler secret put UPSTREAM_PASSWORD     # 后台登录密码
-# 可选：检测到新照片时自动触发 GitHub Actions / 构建节点
-npx wrangler secret put BUILD_DISPATCH_URL
-npx wrangler secret put BUILD_DISPATCH_TOKEN
-
-# 4. 部署上线
+# 将 KV id 与 ADAPTER_ID 写入 wrangler.toml
+npx wrangler secret put CLIENT_API_KEY
+npx wrangler secret put ADMIN_PUBLISH_KEY
 npx wrangler deploy
 ```
 
-### 推送特征库到 Worker R2
+### 推送特征库到任意兼容网关
 
 ```bash
 facepack publish ./dist \
-  --worker-url https://auraid-gateway.<your-subdomain>.workers.dev \
+  --gateway-url https://api.example.com \
   --admin-key <ADMIN_PUBLISH_KEY>
 ```
 
-上传顺序强制为**先传 `.facepack` 与 `.facepatch`，最后更新 `manifest.json`**，确保任何时刻正在同步的手机都不会读到半成品版本。
-
 ---
 
-## 5. 异常与容灾设计
+## 4. 异常与容灾设计
 
-| 场景 | 自动处理策略 |
+| 场景 | 客户端自动策略 |
 | --- | --- |
-| **新手机首次安装** | 填写 Worker 地址与密钥后点击同步，检测到本地无库（`rev=0`），自动从 R2 拉取最新全量 `.facepack` 并校验 SHA-256。 |
-| **手机数据丢失 / 卸载重装** | 同新手机逻辑，自动全量恢复，无需人工导出旧版本。 |
-| **长时间未同步导致补丁链过长或断档** | 客户端发现补丁链缺失或总补丁体积 ≥ 全量包时，自动回退下载最新全量包并原子替换。 |
-| **差分合入中途异常或本地库损坏** | `OtaSyncClient` 捕获异常后自动进入全量自愈同步；本地原库在下载与 SHA-256 校验通过前完全不被改写。 |
-| **无网络 / 弱网环境** | 本地人脸识别 100% 离线照常工作；Action 面板命中 TTL 缓存直接展示，未命中时优雅提示错误并提供一键重试按钮。 |
-| **上游 Session 过期** | Worker 检测到 `401` / 重定向 `login.php` 时自动清除 KV 旧 Cookie 并重新登录重试一次，对手机端无感。 |
+| **新手机 / 卸载重装** | 检测到本地无库（`rev=0`），自动下载全量 `.facepack` 并校验 SHA-256 后原子启用。 |
+| **版本断档 / 补丁合入失败** | 捕获异常后自动切换全量自愈同步；校验通过前绝不破坏本地已有 SQLite 库。 |
+| **弱网 / 完全离线** | 本地人脸识别 100% 离线照常工作；Action 面板优先命中本地与网关 TTL 缓存，离线时优雅提示重试。 |

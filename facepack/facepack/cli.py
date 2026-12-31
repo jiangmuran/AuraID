@@ -116,8 +116,10 @@ def _cmd_test_match(args: argparse.Namespace) -> int:
 
 
 def _cmd_publish(args: argparse.Namespace) -> int:
-    """Publish .facepack, .facepatch, and manifest.json atomically to a Cloudflare Worker (artifacts first, manifest last)."""
-    base = args.worker_url.rstrip("/")
+    """Publish .facepack, .facepatch, and manifest.json atomically to any AuraID Gateway (artifacts first, manifest last)."""
+    base = (args.gateway_url or args.worker_url or "").rstrip("/")
+    if not base:
+        raise SystemExit("Please provide --gateway-url")
     directory = os.path.abspath(args.directory)
     manifest_file = os.path.join(directory, "manifest.json")
     if not os.path.isfile(manifest_file):
@@ -256,10 +258,11 @@ def main() -> int:
     ps.add_argument("--port", type=int, default=8080)
     ps.set_defaults(func=_cmd_serve)
 
-    ppub = sub.add_parser("publish", help="Upload dist/ (.facepack, .facepatch, manifest.json) to AuraID Cloudflare Worker R2")
+    ppub = sub.add_parser("publish", help="Upload dist/ (.facepack, .facepatch, manifest.json) to any AuraID Gateway")
     ppub.add_argument("directory", nargs="?", default="dist")
-    ppub.add_argument("--worker-url", required=True, help="Worker base URL, e.g. https://auraid.your-domain.workers.dev")
-    ppub.add_argument("--admin-key", required=True, help="ADMIN_PUBLISH_KEY secret configured on Worker")
+    ppub.add_argument("--gateway-url", help="Remote gateway base URL, e.g. https://api.example.com")
+    ppub.add_argument("--worker-url", help="Alias for --gateway-url")
+    ppub.add_argument("--admin-key", required=True, help="ADMIN_PUBLISH_KEY configured on the gateway")
     ppub.set_defaults(func=_cmd_publish)
 
     args = parser.parse_args()

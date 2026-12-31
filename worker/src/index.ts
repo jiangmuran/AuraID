@@ -1,5 +1,5 @@
 import { resolveAdapter } from "./adapters/registry";
-import { verifyAdminAuth, verifyClientAuth } from "./auth";
+import { sha256Hex, verifyAdminAuth, verifyClientAuth } from "./auth";
 import { buildErrorEnvelope, buildSuccessEnvelope } from "./core/envelope";
 import { handleAdminPublish, handleSyncGet, runScheduledUpstreamCheck } from "./sync";
 import type { AuraActionRequest, Env } from "./types";
@@ -64,7 +64,10 @@ export default {
 
         // Edge KV response cache (keeps upstream traffic ultra-low & quiet across all devices)
         const forceRefresh = url.searchParams.get("refresh") === "1";
-        const cacheKey = `action_cache:${adapter.id}:${payload.action_id}:${payload.entity_id}`;
+        // Adapters may look a person up by any request field (raw_id, params, ...), so the key covers all of them;
+        // keying on entity_id alone could return one person's record for another.
+        const requestHash = await sha256Hex(new TextEncoder().encode(JSON.stringify(payload)));
+        const cacheKey = `action_cache:${adapter.id}:${requestHash}`;
         if (!forceRefresh) {
           const cachedJson = await env.AURA_KV.get(cacheKey);
           if (cachedJson) {

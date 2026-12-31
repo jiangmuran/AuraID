@@ -45,7 +45,10 @@ data class AuraUiState(
     val autoActionEnabled: Boolean = true,
     val autoSyncIntervalHours: Int = 6,
     val showDiagnostics: Boolean = false,
+    val faceHoldSeconds: Int = 5,
     val trackedFaces: List<TrackedFace> = emptyList(),
+    val recentMatches: List<MatchResult> = emptyList(),
+    val liveEntityIds: Set<String> = emptySet(),
     val frameWidth: Int = 480,
     val frameHeight: Int = 640,
     val rotationDegrees: Int = 90,
@@ -75,6 +78,16 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val _ui = MutableStateFlow(AuraUiState())
     val ui: StateFlow<AuraUiState> = _ui.asStateFlow()
 
+    private data class LingeringFaceEntry(
+        val face: TrackedFace,
+        val lastSeenAt: Long
+    )
+
+    private data class RecentMatchEntry(
+        val match: MatchResult,
+        val lastSeenAt: Long
+    )
+
     @Volatile
     private var lastMatchedAt: Long = 0L
 
@@ -82,7 +95,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private var manuallyPinnedEntityId: String? = null
 
     @Volatile
+    private var suppressedEntityId: String? = null
+
+    @Volatile
     private var lastAutoActionEntityId: String? = null
+
+    private val lingerLock = Any()
+    private val lingeringFaces = LinkedHashMap<String, LingeringFaceEntry>()
+    private val recentMatchMemory = LinkedHashMap<String, RecentMatchEntry>()
 
     private var actionJob: Job? = null
 
@@ -101,7 +121,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     workerApiKey = store.workerApiKey,
                     autoActionEnabled = store.autoActionEnabled,
                     autoSyncIntervalHours = store.autoSyncIntervalHours,
-                    showDiagnostics = store.showDiagnostics
+                    showDiagnostics = store.showDiagnostics,
+                    faceHoldSeconds = store.faceHoldSeconds
                 )
             }
             val ok = engine.initialize()
@@ -130,6 +151,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val res = otaClient.syncFromManifestUrl(manifestUrl, store.workerApiKey) {}
             if (res.updated) {
                 engine.clearTracks()
+                clearLingerMemory()
                 actionClient.clearCache()
                 _ui.update {
                     it.copy(
@@ -155,11 +177,129 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         return null
     }
 
+    private fun clearLingerMemory() {
+        synchronized(lingerLock) {
+            lingeringFaces.clear()
+            recentMatchMemory.clear()
+        }
+    }
+
+    private fun reticleHoldDurationMs(holdSec: Int): Long = when {
+        holdSec < 0 -> 6_000L
+        holdSec == 0 -> 0L
+        else -> holdSec * 1_000L
+    }
+
+    private fun sheetHoldDurationMs(holdSec: Int): Long = when {
+        holdSec < 0 -> Long.MAX_VALUE
+        holdSec == 0 -> 1_800L
+        holdSec <= 3 -> 4_500L
+        holdSec <= 5 -> 8_000L
+        else -> (holdSec + 5) * 1_000L
+    }
+
     fun analyzeCameraFrame(imageProxy: ImageProxy) {
         val front = _ui.value.isFrontCamera
         val result: FrameAnalysisResult = engine.analyzeFrame(imageProxy, front) ?: return
         val now = SystemClock.elapsedRealtime()
-        val matchedFaces = result.faces.filter { it.match != null }
+        val holdSec = _ui.value.faceHoldSeconds
+        val reticleHoldMs = reticleHoldDurationMs(holdSec)
+        val sheetHoldMs = sheetHoldDurationMs(holdSec)
+
+        val liveMatchedFaces = result.faces.filter { it.match != null }
+        val liveMatchedEntityIds = liveMatchedFaces.mapNotNullTo(HashSet()) { it.match?.entity?.entityId }
+        val liveTrackIds = result.faces.mapTo(HashSet()) { it.trackId }
+
+        // If a previously dismissed face has left the frame, clear its suppression so returning re-opens cleanly
+        val supId = suppressedEntityId
+        if (supId != null && supId !in liveMatchedEntityIds) {
+            suppressedEntityId = null
+        }
+
+        // Merge live faces + lingering afterimages (eliminates flicker and keeps disappeared faces visible)
+        val mergedFaces: List<TrackedFace>
+        val recentMatchesList: List<MatchResult>
+        synchronized(lingerLock) {
+            // Update memory with current live recognized faces
+            for (face in result.faces) {
+                val m = face.match
+                if (m != null) {
+                    val eid = m.entity.entityId
+                    lingeringFaces[eid] = LingeringFaceEntry(face = face, lastSeenAt = now)
+                    val prevRecent = recentMatchMemory[eid]
+                    val bestMatch = if (prevRecent != null && prevRecent.match.cosine > m.cosine && now - prevRecent.lastSeenAt < 3_000L) {
+                        prevRecent.match
+                    } else {
+                        m
+                    }
+                    recentMatchMemory[eid] = RecentMatchEntry(match = bestMatch, lastSeenAt = now)
+                }
+            }
+
+            // Build display list: live faces first, then lingering recognized faces not currently live
+            val out = ArrayList<TrackedFace>(result.faces.size + lingeringFaces.size)
+            out.addAll(result.faces)
+
+            val faceIter = lingeringFaces.entries.iterator()
+            while (faceIter.hasNext()) {
+                val entry = faceIter.next()
+                val eid = entry.key
+                val item = entry.value
+                val age = now - item.lastSeenAt
+
+                if (eid in liveMatchedEntityIds || item.face.trackId in liveTrackIds) {
+                    continue
+                }
+                if (reticleHoldMs <= 0L || age > reticleHoldMs) {
+                    faceIter.remove()
+                    continue
+                }
+
+                // Crisp 85% alpha during the first 68% of the hold window, then smooth fade to 22%
+                val progress = (age.toFloat() / reticleHoldMs.toFloat()).coerceIn(0f, 1f)
+                val alpha = if (progress <= 0.68f) {
+                    0.85f
+                } else {
+                    val fadeT = ((progress - 0.68f) / 0.32f).coerceIn(0f, 1f)
+                    0.85f * (1f - fadeT) + 0.22f * fadeT
+                }
+                out.add(
+                    item.face.copy(
+                        isAnalyzing = false,
+                        isLingering = true,
+                        lingerAlpha = alpha
+                    )
+                )
+            }
+
+            // Prune expired recent matches (or keep indefinitely when holdSec < 0)
+            val recentIter = recentMatchMemory.entries.iterator()
+            while (recentIter.hasNext()) {
+                val item = recentIter.next().value
+                val age = now - item.lastSeenAt
+                if (sheetHoldMs != Long.MAX_VALUE && age > sheetHoldMs) {
+                    recentIter.remove()
+                }
+            }
+
+            // Keep recent switcher bounded to 10 most recent people, live people first
+            if (recentMatchMemory.size > 10) {
+                val oldestKeys = recentMatchMemory.entries
+                    .sortedBy { it.value.lastSeenAt }
+                    .take(recentMatchMemory.size - 10)
+                    .map { it.key }
+                oldestKeys.forEach { recentMatchMemory.remove(it) }
+            }
+
+            recentMatchesList = recentMatchMemory.values
+                .sortedWith(
+                    compareByDescending<RecentMatchEntry> { it.match.entity.entityId in liveMatchedEntityIds }
+                        .thenByDescending { it.lastSeenAt }
+                )
+                .map { it.match }
+
+            mergedFaces = out
+        }
 
         var newlySelectedEntity: FaceEntity? = null
 
@@ -167,20 +307,27 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val prevEntityId = state.selectedMatch?.entity?.entityId
             var nextSelected = state.selectedMatch
             val pinnedId = manuallyPinnedEntityId
+            val activeSuppressed = suppressedEntityId
 
-            if (matchedFaces.isNotEmpty()) {
+            if (liveMatchedFaces.isNotEmpty()) {
                 lastMatchedAt = now
+                val nonSuppressedLive = liveMatchedFaces.filter { it.match?.entity?.entityId != activeSuppressed }
                 val pinnedMatch = pinnedId?.let { pid ->
-                    matchedFaces.firstOrNull { it.match?.entity?.entityId == pid }?.match
+                    liveMatchedFaces.firstOrNull { it.match?.entity?.entityId == pid }?.match
+                        ?: recentMatchesList.firstOrNull { it.entity.entityId == pid }
                 }
                 val currentStillVisible = nextSelected?.let { sel ->
-                    matchedFaces.firstOrNull { it.match?.entity?.entityId == sel.entity.entityId }?.match
+                    liveMatchedFaces.firstOrNull { it.match?.entity?.entityId == sel.entity.entityId }?.match
+                }
+                val currentStillRecent = nextSelected?.let { sel ->
+                    recentMatchesList.firstOrNull { it.entity.entityId == sel.entity.entityId }
                 }
                 nextSelected = pinnedMatch
                     ?: currentStillVisible
-                    ?: matchedFaces.maxByOrNull { it.rect.width * it.rect.height }?.match
+                    ?: (if (state.sheetExpanded) currentStillRecent else null)
+                    ?: nonSuppressedLive.maxByOrNull { it.rect.width * it.rect.height }?.match
             } else if (!state.sheetExpanded && pinnedId == null && nextSelected != null) {
-                if (now - lastMatchedAt > 2_400L) {
+                if (sheetHoldMs != Long.MAX_VALUE && now - lastMatchedAt > sheetHoldMs) {
                     nextSelected = null
                 }
             }
@@ -192,7 +339,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             state.copy(
-                trackedFaces = result.faces,
+                trackedFaces = mergedFaces,
+                recentMatches = recentMatchesList,
+                liveEntityIds = liveMatchedEntityIds,
                 frameWidth = result.frameWidth,
                 frameHeight = result.frameHeight,
                 rotationDegrees = result.rotationDegrees,
@@ -266,7 +415,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleCamera() {
         engine.clearTracks()
+        clearLingerMemory()
         manuallyPinnedEntityId = null
+        suppressedEntityId = null
         lastAutoActionEntityId = null
         actionJob?.cancel()
         _ui.update {
@@ -274,6 +425,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 isFrontCamera = !it.isFrontCamera,
                 torchEnabled = false,
                 trackedFaces = emptyList(),
+                recentMatches = emptyList(),
+                liveEntityIds = emptySet(),
                 selectedMatch = null,
                 sheetExpanded = false,
                 activeActionId = null,
@@ -291,6 +444,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun selectFaceMatch(match: MatchResult) {
         val changed = _ui.value.selectedMatch?.entity?.entityId != match.entity.entityId
         manuallyPinnedEntityId = match.entity.entityId
+        suppressedEntityId = null
         lastMatchedAt = SystemClock.elapsedRealtime()
         if (changed) {
             actionJob?.cancel()
@@ -315,11 +469,16 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissSelectedMatch() {
+        val dismissedId = _ui.value.selectedMatch?.entity?.entityId
+        suppressedEntityId = if (dismissedId != null && dismissedId in _ui.value.liveEntityIds) dismissedId else null
         manuallyPinnedEntityId = null
         lastAutoActionEntityId = null
         actionJob?.cancel()
+        clearLingerMemory()
         _ui.update {
             it.copy(
+                trackedFaces = it.trackedFaces.filterNot { f -> f.isLingering },
+                recentMatches = emptyList(),
                 selectedMatch = null,
                 sheetExpanded = false,
                 activeActionId = null,
@@ -367,6 +526,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(showDiagnostics = show) }
     }
 
+    fun updateFaceHoldSeconds(seconds: Int) {
+        store.faceHoldSeconds = seconds
+        if (seconds == 0) {
+            clearLingerMemory()
+        }
+        _ui.update { it.copy(faceHoldSeconds = seconds) }
+    }
+
     fun saveWorkerConfig(baseUrl: String, apiKey: String) {
         store.workerBaseUrl = baseUrl
         store.workerApiKey = apiKey
@@ -395,8 +562,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val outcome = store.importFromUri(uri)
                 engine.clearTracks()
+                clearLingerMemory()
                 actionClient.clearCache()
                 manuallyPinnedEntityId = null
+                suppressedEntityId = null
                 _ui.update {
                     it.copy(
                         activePack = outcome.packMeta,
@@ -421,8 +590,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val meta = store.activatePack(packId)
                 engine.clearTracks()
+                clearLingerMemory()
                 actionClient.clearCache()
                 manuallyPinnedEntityId = null
+                suppressedEntityId = null
                 _ui.update {
                     it.copy(
                         activePack = meta,
@@ -445,8 +616,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val nextActive = store.deletePack(packId)
             engine.clearTracks()
+            clearLingerMemory()
             actionClient.clearCache()
             manuallyPinnedEntityId = null
+            suppressedEntityId = null
             _ui.update {
                 it.copy(
                     activePack = nextActive,
@@ -489,8 +662,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (res.updated) {
                     engine.clearTracks()
+                    clearLingerMemory()
                     actionClient.clearCache()
                     manuallyPinnedEntityId = null
+                    suppressedEntityId = null
                 }
                 _ui.update {
                     it.copy(

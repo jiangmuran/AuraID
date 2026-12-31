@@ -95,6 +95,16 @@ class FacePackStore(private val context: Context) {
             prefs.edit().putBoolean(KEY_DIAG, value).apply()
         }
 
+    /**
+     * Face linger duration after disappearing from frame:
+     * 0 = off, 3/5/10 = seconds, -1 = keep card & recent bar pinned until dismissed.
+     */
+    var faceHoldSeconds: Int
+        get() = prefs.getInt(KEY_FACE_HOLD_SEC, 5)
+        set(value) {
+            prefs.edit().putInt(KEY_FACE_HOLD_SEC, value).apply()
+        }
+
     fun initialize(): PackMeta? {
         val activeId = prefs.getString(KEY_ACTIVE_PACK_ID, null)
         val installed = listInstalledPacks()
@@ -544,5 +554,6 @@ class FacePackStore(private val context: Context) {
         private const val KEY_AUTO_SYNC_HOURS = "auto_sync_interval_hours"
         private const val KEY_LAST_SYNC_MS = "last_sync_timestamp_ms"
         private const val KEY_DIAG = "show_diagnostics"
+        private const val KEY_FACE_HOLD_SEC = "face_hold_seconds"
     }
 }

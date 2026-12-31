@@ -33,10 +33,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -117,11 +119,18 @@ fun FaceReticleOverlay(
                 val bracketColor by animateColorAsState(
                     targetValue = when {
                         match != null && isSelected -> typeAccent
+                        match != null && face.isLingering -> Color.White.copy(alpha = 0.78f)
                         match != null -> Color.White.copy(alpha = 0.92f)
                         else -> AppleColors.CameraGold
                     },
                     animationSpec = tween(260, easing = FastOutSlowInEasing),
                     label = "bracketColor"
+                )
+
+                val animatedLingerAlpha by animateFloatAsState(
+                    targetValue = if (face.isLingering) face.lingerAlpha else 1f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    label = "lingerAlpha"
                 )
 
                 val pulseTransition = rememberInfiniteTransition(label = "pulse")
@@ -134,7 +143,7 @@ fun FaceReticleOverlay(
                     ),
                     label = "pulseAlpha"
                 )
-                val effectiveAlpha = if (match == null && face.isAnalyzing) pulseAlpha else 0.98f
+                val effectiveAlpha = (if (match == null && face.isAnalyzing) pulseAlpha else 0.98f) * animatedLingerAlpha
 
                 // Precision Apple Camera L-corner reticle
                 Canvas(
@@ -155,7 +164,10 @@ fun FaceReticleOverlay(
                     val crispStroke = Stroke(
                         width = strokePx,
                         cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
+                        join = StrokeJoin.Round,
+                        pathEffect = if (face.isLingering) {
+                            PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                        } else null
                     )
 
                     val path = Path().apply {
@@ -184,7 +196,7 @@ fun FaceReticleOverlay(
                         lineTo(left, bottom - armLen)
                     }
 
-                    drawPath(path, color = Color.Black.copy(alpha = 0.28f), style = glowStroke)
+                    drawPath(path, color = Color.Black.copy(alpha = 0.28f * animatedLingerAlpha), style = glowStroke)
                     drawPath(path, color = c, style = crispStroke)
 
                     // Subtle center alignment ticks on Apple Camera viewfinder style when matched
@@ -235,6 +247,7 @@ fun FaceReticleOverlay(
                     Column(
                         modifier = Modifier
                             .offset { IntOffset(tagOffsetX.roundToInt(), tagOffsetY.roundToInt()) }
+                            .alpha(animatedLingerAlpha)
                             .widthIn(min = if (isCrowded) 88.dp else 120.dp, max = if (isCrowded) 152.dp else 220.dp)
                             .clip(AppleShapes.Control)
                             .background(AppleColors.SurfaceGlass)

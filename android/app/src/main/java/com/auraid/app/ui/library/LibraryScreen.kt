@@ -79,7 +79,8 @@ fun LibraryScreen(
     onDeletePack: (String) -> Unit,
     onOpenDirectory: () -> Unit,
     onThresholdChange: (Float) -> Unit,
-    onToggleDiagnostics: (Boolean) -> Unit
+    onToggleDiagnostics: (Boolean) -> Unit,
+    onSelectFaceHoldSeconds: (Int) -> Unit
 ) {
     var otaInput by remember(ui.otaUrl) { mutableStateOf(ui.otaUrl) }
     var workerUrlInput by remember(ui.workerBaseUrl) { mutableStateOf(ui.workerBaseUrl) }
@@ -551,6 +552,46 @@ fun LibraryScreen(
                         color = AppleColors.LabelSecondary,
                         fontSize = 12.sp
                     )
+                }
+                AppleSeparator()
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                    Text(
+                        text = "人脸消失后暂留",
+                        color = AppleColors.LabelPrimary,
+                        fontSize = 15.sp
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "人物移出镜头后保留识别框、标签与底部档案，方便继续点击查看",
+                        color = AppleColors.LabelSecondary,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(9.dp))
+                    val holdOptions = listOf(0 to "关闭", 3 to "3秒", 5 to "5秒", 10 to "10秒", -1 to "常驻")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        holdOptions.forEach { (sec, lbl) ->
+                            val selected = ui.faceHoldSeconds == sec
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(AppleShapes.Control)
+                                    .background(if (selected) AppleColors.SystemBlue else AppleColors.SurfaceSecondary)
+                                    .clickable { onSelectFaceHoldSeconds(sec) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    color = if (selected) Color.White else AppleColors.LabelSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
                 }
                 AppleSeparator()
                 Row(

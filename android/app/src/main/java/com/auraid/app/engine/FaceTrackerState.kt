@@ -24,7 +24,9 @@ data class TrackedFace(
     val match: MatchResult?,
     val isAnalyzing: Boolean,
     val hasChecked: Boolean = false,
-    val bestRawCosine: Float? = null
+    val bestRawCosine: Float? = null,
+    val isLingering: Boolean = false,
+    val lingerAlpha: Float = 1f
 )
 
 data class FrameAnalysisResult(

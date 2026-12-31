@@ -232,7 +232,8 @@ private fun AuraRoot(viewModel: AuraViewModel) {
                         onDeletePack = viewModel::deletePack,
                         onOpenDirectory = { viewModel.navigateTo(ActiveScreen.DIRECTORY) },
                         onThresholdChange = viewModel::updateThreshold,
-                        onToggleDiagnostics = viewModel::updateShowDiagnostics
+                        onToggleDiagnostics = viewModel::updateShowDiagnostics,
+                        onSelectFaceHoldSeconds = viewModel::updateFaceHoldSeconds
                     )
                 }
 
@@ -666,12 +667,14 @@ private fun CameraStage(
         ) {
             val match = ui.selectedMatch
             if (match != null) {
-                val visibleMatches = remember(ui.trackedFaces) {
-                    ui.trackedFaces.mapNotNull { it.match }.distinctBy { it.entity.entityId }
+                val visibleMatches = remember(ui.recentMatches, ui.trackedFaces) {
+                    if (ui.recentMatches.isNotEmpty()) ui.recentMatches
+                    else ui.trackedFaces.mapNotNull { it.match }.distinctBy { it.entity.entityId }
                 }
                 LiveIdentitySheet(
                     match = match,
                     visibleMatches = visibleMatches,
+                    liveEntityIds = ui.liveEntityIds,
                     schema = ui.activePack?.schemaDef ?: SchemaDef.defaultSchema(),
                     expanded = ui.sheetExpanded,
                     activeActionId = ui.activeActionId,

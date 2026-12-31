@@ -117,6 +117,7 @@ fun EntityPortrait(
 fun LiveIdentitySheet(
     match: MatchResult,
     visibleMatches: List<MatchResult>,
+    liveEntityIds: Set<String>,
     schema: SchemaDef,
     expanded: Boolean,
     activeActionId: String?,
@@ -130,6 +131,7 @@ fun LiveIdentitySheet(
     modifier: Modifier = Modifier
 ) {
     val entity = match.entity
+    val isSelectedLive = entity.entityId in liveEntityIds
     val resolved = remember(entity, schema) { schema.resolveFor(entity) }
     val accent = remember(resolved.accentColorHex, entity.entityType) {
         parseAccentColor(resolved.accentColorHex, entity.entityType)
@@ -182,6 +184,7 @@ fun LiveIdentitySheet(
             ) {
                 visibleMatches.forEach { item ->
                     val active = item.entity.entityId == entity.entityId
+                    val itemLive = item.entity.entityId in liveEntityIds
                     Row(
                         modifier = Modifier
                             .clip(AppleShapes.Control)
@@ -191,7 +194,7 @@ fun LiveIdentitySheet(
                             )
                             .border(
                                 width = if (active) 1.dp else 0.5.dp,
-                                color = if (active) AppleColors.SystemGreen.copy(alpha = 0.7f)
+                                color = if (active) (if (itemLive) AppleColors.SystemGreen else AppleColors.CameraGold).copy(alpha = 0.7f)
                                 else AppleColors.HairlineBorder,
                                 shape = AppleShapes.Control
                             )
@@ -205,9 +208,16 @@ fun LiveIdentitySheet(
                             cornerRadius = 8.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (itemLive) AppleColors.SystemGreen else AppleColors.CameraGold.copy(alpha = 0.75f))
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = item.entity.displayName,
-                            color = AppleColors.LabelPrimary,
+                            color = if (itemLive || active) AppleColors.LabelPrimary else AppleColors.LabelSecondary,
                             fontSize = 13.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1
@@ -263,17 +273,18 @@ fun LiveIdentitySheet(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(accent)
+                            .background(if (isSelectedLive) accent else AppleColors.CameraGold)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     val statusLine = listOfNotNull(
                         resolved.typeLabel,
                         entity.statusText,
-                        "匹配 ${match.confidencePct.roundToInt()}%"
+                        "匹配 ${match.confidencePct.roundToInt()}%",
+                        if (!isSelectedLive) "已暂留" else null
                     ).joinToString(" · ")
                     Text(
                         text = statusLine,
-                        color = accent,
+                        color = if (isSelectedLive) accent else AppleColors.CameraGold,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         style = TabularNumStyle

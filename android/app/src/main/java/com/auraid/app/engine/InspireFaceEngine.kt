@@ -5,7 +5,6 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageProxy
 import com.auraid.app.data.FacePackStore
-import com.auraid.app.data.MatchResult
 import com.insightface.sdk.inspireface.InspireFace
 import com.insightface.sdk.inspireface.base.ImageStream
 import com.insightface.sdk.inspireface.base.Session
@@ -25,20 +24,8 @@ class InspireFaceEngine(
         private const val MAX_TRACK_FACES = 20
         private const val DETECT_PIXEL_LEVEL = 640
         private const val MAX_EXTRACTS_PER_FRAME = 3
-        private const val UNMATCHED_RETRY_MS = 260L
-        private const val MATCHED_REFRESH_MS = 5_000L
         private const val TRACK_EXPIRE_MS = 4_000L
     }
-
-    private data class TrackMemory(
-        var match: MatchResult? = null,
-        var bestRawCosine: Float? = null,
-        var hasChecked: Boolean = false,
-        var lastExtractAt: Long = 0L,
-        var lastSeenAt: Long = 0L,
-        var indexVersion: Long = -1L,
-        var thresholdUsed: Float = -1f
-    )
 
     @Volatile
     private var session: Session? = null
@@ -187,30 +174,16 @@ class InspireFaceEngine(
                     val tid = multi.trackIds[i]
                     val mem = trackCache.getOrPut(tid) { TrackMemory() }
                     mem.lastSeenAt = now
-
-                    if (mem.indexVersion != currentIdxVer || mem.thresholdUsed != threshold) {
-                        mem.match = null
-                        mem.bestRawCosine = null
-                        mem.hasChecked = false
-                        mem.lastExtractAt = 0L
-                        mem.indexVersion = currentIdxVer
-                        mem.thresholdUsed = threshold
-                    }
+                    mem.invalidateIfChanged(currentIdxVer, threshold)
                     memories.add(mem)
 
-                    val elapsed = now - mem.lastExtractAt
-                    val due = hasPack && multi.tokens[i] != null && (
-                        !mem.hasChecked ||
-                            (mem.match == null && elapsed >= UNMATCHED_RETRY_MS) ||
-                            (mem.match != null && elapsed >= MATCHED_REFRESH_MS)
-                        )
-                    if (due) extractCandidates.add(i)
+                    if (hasPack && multi.tokens[i] != null && mem.needsExtract(now)) extractCandidates.add(i)
                 }
 
-                // Prioritize brand-new unchecked faces first, then unmatched retries, then largest faces
+                // Brand-new faces first, then re-checks of matched faces, then unmatched retries; largest first in each
                 extractCandidates.sortWith(
                     compareBy<Int>(
-                        { if (!memories[it].hasChecked) 0 else if (memories[it].match == null) 1 else 2 },
+                        { memories[it].checkPriority },
                         { -(multi.rects[it].width * multi.rects[it].height) }
                     )
                 )
@@ -225,21 +198,8 @@ class InspireFaceEngine(
                     val feature = InspireFace.ExtractFaceFeature(sess, imgStream, token)
                     val dtMs = (SystemClock.elapsedRealtimeNanos() - te0) / 1_000_000f
                     extractMs = (extractMs ?: 0f) + dtMs
-                    mem.lastExtractAt = now
                     extractedCount++
-
-                    if (feature?.data != null) {
-                        val (found, rawCos) = store.searchWithScore(feature.data, threshold)
-                        mem.bestRawCosine = rawCos
-                        mem.hasChecked = true
-                        if (found != null) {
-                            // Keep the better-confidence match for the same person
-                            val prev = mem.match
-                            if (prev == null || prev.entity.entityId != found.entity.entityId || found.cosine >= prev.cosine) {
-                                mem.match = found
-                            }
-                        }
-                    }
+                    mem.record(now, feature?.data?.let { store.searchWithScore(it, threshold) })
                 }
 
                 val trackedList = ArrayList<TrackedFace>(count)

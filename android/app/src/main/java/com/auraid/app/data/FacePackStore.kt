@@ -252,10 +252,11 @@ class FacePackStore(private val context: Context) {
                 if (upEnts != null) {
                     for (i in 0 until upEnts.length()) {
                         val e = upEnts.getJSONObject(i)
+                        val eid = e.getString("entity_id")
                         val avatarB64 = e.optString("avatar_webp_b64").takeIf { it.isNotBlank() && it != "null" }
                         val avatarBytes = avatarB64?.let { Base64.decode(it, Base64.DEFAULT) }
                         val cv = ContentValues().apply {
-                            put("entity_id", e.getString("entity_id"))
+                            put("entity_id", eid)
                             put("display_name", e.getString("display_name"))
                             put("subtitle", e.optString("subtitle").takeIf { it.isNotBlank() && it != "null" })
                             put("status_text", e.optString("status_text").takeIf { it.isNotBlank() && it != "null" })
@@ -264,7 +265,11 @@ class FacePackStore(private val context: Context) {
                             put("content_hash", e.getString("content_hash"))
                             put("updated_at", e.optString("updated_at").takeIf { it.isNotBlank() && it != "null" })
                         }
-                        db.insertWithOnConflict("entities", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                        // Update in place. CONFLICT_REPLACE deletes the old row first, and ON DELETE CASCADE then
+                        // drops the person's vectors, which the patch only resends when the photo changed.
+                        if (db.update("entities", cv, "entity_id = ?", arrayOf(eid)) == 0) {
+                            db.insertOrThrow("entities", null, cv)
+                        }
                         upsertedEntities++
                     }
                 }
@@ -298,6 +303,13 @@ class FacePackStore(private val context: Context) {
                         }
                         db.insertWithOnConflict("pack_meta", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
                     }
+                }
+
+                // Roll back rather than report success with people missing; OTA then falls back to the full pack.
+                val expectedVectors = metaUpdates?.optString("embedding_count")?.toIntOrNull()
+                val actualVectors = queryCount(db, "embeddings")
+                require(expectedVectors == null || actualVectors == expectedVectors) {
+                    "补丁合入后特征数量不符（应有 $expectedVectors 条，实际 $actualVectors 条），请重新导入完整特征库"
                 }
 
                 db.setTransactionSuccessful()

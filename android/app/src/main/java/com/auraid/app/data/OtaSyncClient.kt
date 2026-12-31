@@ -50,7 +50,11 @@ class OtaSyncClient(private val store: FacePackStore) {
         val latestRev = manifest.getInt("latest_revision")
         val localMeta = store.listInstalledPacks().firstOrNull { it.packId == packId }
 
-        if (localMeta != null && localMeta.revision >= latestRev) {
+        // Earlier versions could drop vectors while patching yet still reach the latest revision; repair those in full.
+        val lostVectors = localMeta != null && localMeta.revision == latestRev &&
+            localMeta.embeddingCount < manifest.optInt("embedding_count", 0)
+
+        if (localMeta != null && localMeta.revision >= latestRev && !lostVectors) {
             if (store.activeMeta()?.packId != packId) {
                 store.activatePack(packId)
             }

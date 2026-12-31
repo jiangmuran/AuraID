@@ -131,6 +131,12 @@ App 端不硬编码业务字段，完全按 `pack_meta.schema_def` 动态渲染�
 
 客户端合入时必须在单个 SQLite 事务内校验 `pack_id`、`model_id` 与 `local_revision == from_revision`，全部成功后再原子提交并热重载内存向量矩阵。
 
+实现客户端时注意：
+
+* 补丁只携带照片有变化的特征。仅修改文字信息的人员只出现在 `upsert_entities` 中，其向量必须原样保留。
+* 因此更新 `entities` 须使用 `UPDATE` 或 `ON CONFLICT DO UPDATE`，**不可使用 `INSERT OR REPLACE`**：后者会先删除旧行，并经外键级联删除该人员的全部向量。
+* 若 `meta_updates` 含 `embedding_count`，提交前须核对 `embeddings` 实际条数；不一致时回滚，改为下载全量包。
+
 ---
 
 ## 4. `manifest.json` 静态 OTA 同步清单
@@ -171,6 +177,6 @@ App 端不硬编码业务字段，完全按 `pack_meta.schema_def` 动态渲染�
 ```
 
 同步策略：
-1. 若 `local_revision >= latest_revision`：无需更新。
+1. 若 `local_revision >= latest_revision`：无需更新。例外：版本号相同但本地特征条数少于 `embedding_count` 时，说明本地库已损坏，按第 3 条处理。
 2. 若本地已有同 `pack_id` 且存在连续补丁链（且总补丁体积 < 全量包体积）：逐个下载、校验 SHA-256 并事务合入。
 3. 否则：直接下载 `full_pack`，校验 SHA-256 后原子替换。

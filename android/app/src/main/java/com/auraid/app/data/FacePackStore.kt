@@ -365,18 +365,11 @@ class FacePackStore(private val context: Context) {
         if (bestIndex < 0) return null to 0f
         if (bestScore < threshold) return null to bestScore
         val entity = idx.entities[idx.vectorEntityIds[bestIndex]] ?: return null to bestScore
-        val pct = cosineToDisplayPercentage(bestScore, threshold)
-        return MatchResult(entity = entity, cosine = bestScore, confidencePct = pct) to bestScore
+        return MatchResult(entity = entity, cosine = bestScore) to bestScore
     }
 
     fun search(rawQuery: FloatArray, threshold: Float = similarityThreshold): MatchResult? {
         return searchWithScore(rawQuery, threshold).first
-    }
-
-    private fun cosineToDisplayPercentage(cosine: Float, threshold: Float): Float {
-        // Maps [threshold .. 0.82] smoothly into [78% .. 99.5%] for intuitive human reading
-        val normalized = ((cosine - threshold) / (0.82f - threshold).coerceAtLeast(0.15f)).coerceIn(0f, 1f)
-        return (78f + normalized * 21.5f).coerceIn(50f, 99.9f)
     }
 
     private fun loadPackIntoMemory(file: File): LoadedIndex {

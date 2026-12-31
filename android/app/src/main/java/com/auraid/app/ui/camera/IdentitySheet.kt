@@ -64,7 +64,7 @@ import com.auraid.app.data.SchemaDef
 import com.auraid.app.ui.theme.AppleColors
 import com.auraid.app.ui.theme.AppleShapes
 import com.auraid.app.ui.theme.TabularNumStyle
-import kotlin.math.roundToInt
+import java.util.Locale
 
 /**
  * Reusable crisp squircle portrait renderer from WebP/JPEG bytes.
@@ -279,7 +279,7 @@ fun LiveIdentitySheet(
                     val statusLine = listOfNotNull(
                         resolved.typeLabel,
                         entity.statusText,
-                        "匹配 ${match.confidencePct.roundToInt()}%",
+                        String.format(Locale.US, "相似度 %.2f", match.cosine),
                         if (!isSelectedLive) "已暂留" else null
                     ).joinToString(" · ")
                     Text(

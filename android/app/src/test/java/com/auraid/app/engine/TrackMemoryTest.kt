@@ -15,7 +15,7 @@ class TrackMemoryTest {
     private var checks = 0
 
     private fun match(id: String, name: String, cosine: Float = 0.7f) =
-        MatchResult(FaceEntity(id, name, null, null, emptyMap(), null, null), cosine, confidencePct = 90f)
+        MatchResult(FaceEntity(id, name, null, null, emptyMap(), null, null), cosine)
 
     /** Runs the track at 30 fps; [whoIsSeen] gives the search result at each time, null meaning below threshold. */
     private fun play(fromMs: Long, untilMs: Long, onFrame: () -> Unit = {}, whoIsSeen: (Long) -> MatchResult?) {

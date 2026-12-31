@@ -275,11 +275,7 @@ fun FaceReticleOverlay(
                             )
                             Spacer(modifier = Modifier.width(if (isCrowded) 5.dp else 8.dp))
                             Text(
-                                text = if (showDiagnostics) {
-                                    String.format(Locale.US, "%.2f", match.cosine)
-                                } else {
-                                    "${match.confidencePct.roundToInt()}%"
-                                },
+                                text = String.format(Locale.US, "%.2f", match.cosine),
                                 color = typeAccent,
                                 fontSize = if (isCrowded) 11.sp else 12.sp,
                                 fontWeight = FontWeight.SemiBold,

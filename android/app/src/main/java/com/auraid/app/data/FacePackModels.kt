@@ -250,8 +250,7 @@ data class FaceEntity(
 
 data class MatchResult(
     val entity: FaceEntity,
-    val cosine: Float,
-    val confidencePct: Float
+    val cosine: Float
 )
 
 data class ImportOutcome(

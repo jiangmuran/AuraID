@@ -148,6 +148,7 @@ def _cmd_publish(args: argparse.Namespace) -> int:
             method="PUT",
             headers={
                 "Authorization": f"Bearer {args.admin_key}",
+                "User-Agent": "AuraID-FacePack-CLI/1.3",
                 "Content-Type": "application/json" if fname.endswith(".json") else "application/octet-stream",
             },
         )

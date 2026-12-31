@@ -22,8 +22,10 @@ class InspireFaceEngine(
 ) {
     companion object {
         private const val TAG = "InspireFaceEngine"
-        private const val MAX_TRACK_FACES = 6
-        private const val UNMATCHED_RETRY_MS = 220L
+        private const val MAX_TRACK_FACES = 20
+        private const val DETECT_PIXEL_LEVEL = 640
+        private const val MAX_EXTRACTS_PER_FRAME = 3
+        private const val UNMATCHED_RETRY_MS = 260L
         private const val MATCHED_REFRESH_MS = 5_000L
         private const val TRACK_EXPIRE_MS = 4_000L
     }
@@ -52,6 +54,8 @@ class InspireFaceEngine(
     private val lock = Any()
     private val trackCache = HashMap<Int, TrackMemory>()
     private var nv21Buffer: ByteArray = ByteArray(0)
+    private var uRowBuffer: ByteArray = ByteArray(0)
+    private var vRowBuffer: ByteArray = ByteArray(0)
     private var lastFrameTimestamp = 0L
     private var smoothedFps = 0f
 
@@ -69,24 +73,35 @@ class InspireFaceEngine(
                 .enableRecognition(true)
                 .enableFaceQuality(false)
 
-            val created = InspireFace.CreateSession(
+            // TRACK_BY_DETECTION (ByteTrack) + detectPixelLevel=640:
+            // engineered specifically for high-resolution small/distant & multi-face scenes.
+            var created = InspireFace.CreateSession(
                 param,
-                InspireFace.DETECT_MODE_LIGHT_TRACK,
+                InspireFace.DETECT_MODE_TRACK_BY_DETECTION,
                 MAX_TRACK_FACES,
-                -1,
-                -1
+                DETECT_PIXEL_LEVEL,
+                30
             )
+            if (created == null) {
+                // Fallback if device/resource only supports default pixel level
+                created = InspireFace.CreateSession(
+                    param,
+                    InspireFace.DETECT_MODE_TRACK_BY_DETECTION,
+                    MAX_TRACK_FACES,
+                    -1,
+                    30
+                )
+            }
             if (created == null) {
                 initError = "InspireFace 会话创建失败"
                 return false
             }
 
-            InspireFace.SetTrackPreviewSize(created, 320)
-            InspireFace.SetFaceDetectThreshold(created, 0.45f)
-            InspireFace.SetFilterMinimumFacePixelSize(created, 36)
+            InspireFace.SetTrackPreviewSize(created, DETECT_PIXEL_LEVEL)
+            InspireFace.SetFaceDetectThreshold(created, 0.35f)
+            InspireFace.SetFilterMinimumFacePixelSize(created, 16)
             InspireFace.SetTrackModeSmoothRatio(created, 0.03f)
             InspireFace.SetTrackModeNumSmoothCacheFrame(created, 3)
-            InspireFace.SetTrackModeDetectInterval(created, 8)
             InspireFace.SetTrackLostRecoveryMode(created, true)
 
             session = created
@@ -164,19 +179,15 @@ class InspireFaceEngine(
                 val threshold = store.similarityThreshold
                 val hasPack = store.activeMeta() != null
                 var extractMs: Float? = null
-                var extractedThisFrame = false
 
-                val trackedList = ArrayList<TrackedFace>(count)
+                // First pass: ensure TrackMemory entries exist & build priority extraction queue
+                val memories = ArrayList<TrackMemory>(count)
+                val extractCandidates = ArrayList<Int>(count)
                 for (i in 0 until count) {
-                    val r = multi.rects[i]
                     val tid = multi.trackIds[i]
-                    val detConf = multi.detConfidence[i]
-                    val token = multi.tokens[i]
-
                     val mem = trackCache.getOrPut(tid) { TrackMemory() }
                     mem.lastSeenAt = now
 
-                    // Invalidate cached match if library or threshold changed
                     if (mem.indexVersion != currentIdxVer || mem.thresholdUsed != threshold) {
                         mem.match = null
                         mem.bestRawCosine = null
@@ -185,31 +196,58 @@ class InspireFaceEngine(
                         mem.indexVersion = currentIdxVer
                         mem.thresholdUsed = threshold
                     }
+                    memories.add(mem)
 
                     val elapsed = now - mem.lastExtractAt
-                    val needsExtract = hasPack && !extractedThisFrame && (
-                        (mem.match == null && elapsed >= UNMATCHED_RETRY_MS) ||
+                    val due = hasPack && multi.tokens[i] != null && (
+                        !mem.hasChecked ||
+                            (mem.match == null && elapsed >= UNMATCHED_RETRY_MS) ||
                             (mem.match != null && elapsed >= MATCHED_REFRESH_MS)
                         )
+                    if (due) extractCandidates.add(i)
+                }
 
-                    if (needsExtract && token != null) {
-                        val te0 = SystemClock.elapsedRealtimeNanos()
-                        val feature = InspireFace.ExtractFaceFeature(sess, imgStream, token)
-                        extractMs = (SystemClock.elapsedRealtimeNanos() - te0) / 1_000_000f
-                        mem.lastExtractAt = now
-                        extractedThisFrame = true
+                // Prioritize brand-new unchecked faces first, then unmatched retries, then largest faces
+                extractCandidates.sortWith(
+                    compareBy<Int>(
+                        { if (!memories[it].hasChecked) 0 else if (memories[it].match == null) 1 else 2 },
+                        { -(multi.rects[it].width * multi.rects[it].height) }
+                    )
+                )
 
-                        if (feature?.data != null) {
-                            val (found, rawCos) = store.searchWithScore(feature.data, threshold)
-                            mem.bestRawCosine = rawCos
-                            mem.hasChecked = true
-                            if (found != null) {
+                var extractedCount = 0
+                for (idx in extractCandidates) {
+                    if (extractedCount >= MAX_EXTRACTS_PER_FRAME) break
+                    val token = multi.tokens[idx] ?: continue
+                    val mem = memories[idx]
+
+                    val te0 = SystemClock.elapsedRealtimeNanos()
+                    val feature = InspireFace.ExtractFaceFeature(sess, imgStream, token)
+                    val dtMs = (SystemClock.elapsedRealtimeNanos() - te0) / 1_000_000f
+                    extractMs = (extractMs ?: 0f) + dtMs
+                    mem.lastExtractAt = now
+                    extractedCount++
+
+                    if (feature?.data != null) {
+                        val (found, rawCos) = store.searchWithScore(feature.data, threshold)
+                        mem.bestRawCosine = rawCos
+                        mem.hasChecked = true
+                        if (found != null) {
+                            // Keep the better-confidence match for the same person
+                            val prev = mem.match
+                            if (prev == null || prev.entity.entityId != found.entity.entityId || found.cosine >= prev.cosine) {
                                 mem.match = found
-                            } else if (mem.match == null) {
-                                mem.match = null
                             }
                         }
                     }
+                }
+
+                val trackedList = ArrayList<TrackedFace>(count)
+                for (i in 0 until count) {
+                    val r = multi.rects[i]
+                    val tid = multi.trackIds[i]
+                    val detConf = multi.detConfidence[i]
+                    val mem = memories[i]
 
                     // InspireFace returns rects in the ORIGINAL unrotated raw buffer (rawW x rawH).
                     // Normalize by rawW/rawH first, then apply CameraX CW rotationDegrees to upright coords.
@@ -344,12 +382,26 @@ class InspireFaceEngine(
         val halfH = height / 2
         val halfW = width / 2
 
+        // Fast bulk row-copy path: avoids 700k+ per-byte JNI ByteBuffer.get() calls on 1440x1080+ frames
+        val vRowNeeded = (halfW - 1) * vPixelStride + 1
+        val uRowNeeded = (halfW - 1) * uPixelStride + 1
+        if (vRowBuffer.size < vRowNeeded) vRowBuffer = ByteArray(vRowNeeded)
+        if (uRowBuffer.size < uRowNeeded) uRowBuffer = ByteArray(uRowNeeded)
+        val vRow = vRowBuffer
+        val uRow = uRowBuffer
+
         for (row in 0 until halfH) {
-            val uRowStart = row * uRowStride
-            val vRowStart = row * vRowStride
+            vBuf.position(row * vRowStride)
+            vBuf.get(vRow, 0, vRowNeeded)
+            uBuf.position(row * uRowStride)
+            uBuf.get(uRow, 0, uRowNeeded)
+            var vIdx = 0
+            var uIdx = 0
             for (col in 0 until halfW) {
-                out[dst++] = vBuf.get(vRowStart + col * vPixelStride)
-                out[dst++] = uBuf.get(uRowStart + col * uPixelStride)
+                out[dst++] = vRow[vIdx]
+                out[dst++] = uRow[uIdx]
+                vIdx += vPixelStride
+                uIdx += uPixelStride
             }
         }
 

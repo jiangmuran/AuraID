@@ -104,8 +104,9 @@ fun FaceReticleOverlay(
                 val right by animateFloatAsState(targetR, smoothSpec, label = "r")
                 val bottom by animateFloatAsState(targetB, smoothSpec, label = "b")
 
-                val boxW = (right - left).coerceAtLeast(48f)
-                val boxH = (bottom - top).coerceAtLeast(48f)
+                val boxW = (right - left).coerceAtLeast(28f)
+                val boxH = (bottom - top).coerceAtLeast(28f)
+                val isCrowded = faces.size >= 3
                 val match = face.match
                 val isSelected = match != null && match.entity.entityId == selectedEntityId
                 val resolved = remember(match, schema) { match?.let { schema.resolveFor(it.entity) } }
@@ -140,9 +141,9 @@ fun FaceReticleOverlay(
                     modifier = Modifier
                         .fillMaxSize()
                 ) {
-                    val strokePx = if (isSelected) 2.6.dp.toPx() else 2.0.dp.toPx()
-                    val cornerRadius = (minOf(boxW, boxH) * 0.12f).coerceIn(10.dp.toPx(), 18.dp.toPx())
-                    val armLen = (minOf(boxW, boxH) * 0.22f).coerceIn(16.dp.toPx(), 34.dp.toPx())
+                    val strokePx = if (isSelected) 2.4.dp.toPx() else if (isCrowded) 1.6.dp.toPx() else 2.0.dp.toPx()
+                    val cornerRadius = (minOf(boxW, boxH) * 0.14f).coerceIn(5.dp.toPx(), 16.dp.toPx())
+                    val armLen = (minOf(boxW, boxH) * 0.24f).coerceIn(9.dp.toPx(), 30.dp.toPx())
                     val c = bracketColor.copy(alpha = effectiveAlpha)
 
                     // Subtle soft glow behind corners
@@ -200,10 +201,11 @@ fun FaceReticleOverlay(
                     }
                 }
 
-                // Tappable hit area over the face + floating nameplate (matched or unmatched status)
-                val tagOffsetX = left.coerceIn(16f, (viewW - 220f).coerceAtLeast(16f))
-                val tagOffsetY = (top - with(density) { 58.dp.toPx() })
-                    .coerceAtLeast(with(density) { 96.dp.toPx() })
+                // Tappable hit area over the face + floating nameplate (compact in crowded multi-face scenes)
+                val maxLabelWidthPx = with(density) { (if (isCrowded) 148.dp else 210.dp).toPx() }
+                val tagOffsetX = left.coerceIn(10f, (viewW - maxLabelWidthPx).coerceAtLeast(10f))
+                val tagOffsetY = (top - with(density) { (if (isCrowded) 44.dp else 56.dp).toPx() })
+                    .coerceAtLeast(with(density) { 92.dp.toPx() })
 
                 if (match != null) {
                     val boxWDp = with(density) { boxW.toDp() }
@@ -233,7 +235,7 @@ fun FaceReticleOverlay(
                     Column(
                         modifier = Modifier
                             .offset { IntOffset(tagOffsetX.roundToInt(), tagOffsetY.roundToInt()) }
-                            .widthIn(min = 124.dp, max = 230.dp)
+                            .widthIn(min = if (isCrowded) 88.dp else 120.dp, max = if (isCrowded) 152.dp else 220.dp)
                             .clip(AppleShapes.Control)
                             .background(AppleColors.SurfaceGlass)
                             .border(
@@ -243,19 +245,22 @@ fun FaceReticleOverlay(
                                 shape = AppleShapes.Control
                             )
                             .clickable { onSelectMatch(match) }
-                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                            .padding(
+                                horizontal = if (isCrowded) 8.dp else 11.dp,
+                                vertical = if (isCrowded) 5.dp else 7.dp
+                            )
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = match.entity.displayName,
                                 color = AppleColors.LabelPrimary,
-                                fontSize = 14.sp,
+                                fontSize = if (isCrowded) 12.sp else 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(if (isCrowded) 5.dp else 8.dp))
                             Text(
                                 text = if (showDiagnostics) {
                                     String.format(Locale.US, "%.2f", match.cosine)
@@ -263,12 +268,12 @@ fun FaceReticleOverlay(
                                     "${match.confidencePct.roundToInt()}%"
                                 },
                                 color = typeAccent,
-                                fontSize = 12.sp,
+                                fontSize = if (isCrowded) 11.sp else 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = TabularNumStyle
                             )
                         }
-                        if (metaLine.isNotBlank()) {
+                        if (metaLine.isNotBlank() && !isCrowded) {
                             Text(
                                 text = metaLine,
                                 color = AppleColors.LabelSecondary,

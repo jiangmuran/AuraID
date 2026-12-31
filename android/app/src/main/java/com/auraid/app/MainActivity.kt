@@ -351,12 +351,14 @@ private fun CameraStage(
     onDismissSheet: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
+        var zoomRatio by remember { mutableStateOf(1f) }
         if (hasCameraPermission) {
             CameraPreviewView(
                 isFrontCamera = ui.isFrontCamera,
                 torchEnabled = ui.torchEnabled,
                 enabled = ui.activeScreen == ActiveScreen.CAMERA,
                 onFrame = onFrame,
+                onZoomChanged = { zoomRatio = it },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -569,6 +571,25 @@ private fun CameraStage(
                     .clip(AppleShapes.Control)
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+
+        // Subtle Apple Camera zoom ratio indicator when pinched > 1.05x (squircle, NOT pill)
+        if (zoomRatio > 1.05f && hasCameraPermission) {
+            Text(
+                text = String.format(Locale.US, "%.1f×", zoomRatio),
+                color = AppleColors.CameraGold,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TabularNumStyle,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 66.dp, end = 18.dp)
+                    .clip(AppleShapes.Control)
+                    .background(AppleColors.SurfaceGlass)
+                    .border(0.5.dp, AppleColors.CameraGold.copy(alpha = 0.45f), AppleShapes.Control)
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
             )
         }
 

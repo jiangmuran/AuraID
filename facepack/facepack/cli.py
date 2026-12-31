@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import sys
+import urllib.request
 
 from . import DEFAULT_MODEL_ID, DEFAULT_MODEL_NAME, DEFAULT_THRESHOLD
 from .builder import build_facepack
@@ -114,6 +115,48 @@ def _cmd_test_match(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_publish(args: argparse.Namespace) -> int:
+    """Publish .facepack, .facepatch, and manifest.json atomically to a Cloudflare Worker (artifacts first, manifest last)."""
+    base = args.worker_url.rstrip("/")
+    directory = os.path.abspath(args.directory)
+    manifest_file = os.path.join(directory, "manifest.json")
+    if not os.path.isfile(manifest_file):
+        raise SystemExit(f"manifest.json not found in {directory}")
+    with open(manifest_file, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+
+    files_to_upload = []
+    full_f = manifest.get("full_pack", {}).get("file")
+    if full_f:
+        files_to_upload.append(os.path.basename(full_f))
+    for p in manifest.get("patches", []):
+        if p.get("file"):
+            files_to_upload.append(os.path.basename(p["file"]))
+    # Always publish manifest.json LAST so phones see atomic revisions
+    files_to_upload.append("manifest.json")
+
+    for fname in files_to_upload:
+        fpath = os.path.join(directory, fname)
+        if not os.path.isfile(fpath):
+            print(f"  skip missing {fname}")
+            continue
+        with open(fpath, "rb") as fh:
+            data = fh.read()
+        req = urllib.request.Request(
+            f"{base}/v1/admin/publish/{fname}",
+            data=data,
+            method="PUT",
+            headers={
+                "Authorization": f"Bearer {args.admin_key}",
+                "Content-Type": "application/json" if fname.endswith(".json") else "application/octet-stream",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = resp.read().decode("utf-8", "replace")
+            print(f"  uploaded {fname} ({len(data)/1024:.1f} KB) -> {resp.status} {body}")
+    return 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     directory = os.path.abspath(args.directory)
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
@@ -211,6 +254,12 @@ def main() -> int:
     ps.add_argument("directory", nargs="?", default="dist")
     ps.add_argument("--port", type=int, default=8080)
     ps.set_defaults(func=_cmd_serve)
+
+    ppub = sub.add_parser("publish", help="Upload dist/ (.facepack, .facepatch, manifest.json) to AuraID Cloudflare Worker R2")
+    ppub.add_argument("directory", nargs="?", default="dist")
+    ppub.add_argument("--worker-url", required=True, help="Worker base URL, e.g. https://auraid.your-domain.workers.dev")
+    ppub.add_argument("--admin-key", required=True, help="ADMIN_PUBLISH_KEY secret configured on Worker")
+    ppub.set_defaults(func=_cmd_publish)
 
     args = parser.parse_args()
     return args.func(args)

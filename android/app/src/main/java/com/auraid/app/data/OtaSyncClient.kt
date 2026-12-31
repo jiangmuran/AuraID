@@ -5,12 +5,13 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
-import java.security.MessageDigest
 
 /**
- * Zero-backend static HTTPS/HTTP differential OTA updater.
- * Reads manifest.json, applies sequential .facepatch files when available,
- * or falls back cleanly to downloading the full .facepack with SHA-256 verification.
+ * Resilient differential OTA updater supporting BOTH:
+ *  - Authenticated Cloudflare Worker R2 gateway (`/v1/sync/manifest.json`, HMAC-SHA256 signed)
+ *  - Plain static HTTPS/HTTP directories (`manifest.json`)
+ *
+ * Handles new phones, wiped local data, version gaps, SHA-256 verification, and transient retries.
  */
 class OtaSyncClient(private val store: FacePackStore) {
 
@@ -28,14 +29,18 @@ class OtaSyncClient(private val store: FacePackStore) {
         val sizeBytes: Long
     )
 
-    fun syncFromManifestUrl(manifestUrl: String, onProgress: (String) -> Unit): SyncResult {
+    fun syncFromManifestUrl(
+        manifestUrl: String,
+        apiKey: String = store.workerApiKey,
+        onProgress: (String) -> Unit
+    ): SyncResult {
         val cleanUrl = manifestUrl.trim()
         require(cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
             "请输入有效的 http:// 或 https:// manifest.json 地址"
         }
 
-        onProgress("正在检查特征库版本…")
-        val manifestBytes = httpGet(cleanUrl)
+        onProgress("正在检查云端特征库版本…")
+        val manifestBytes = httpGetWithRetry(cleanUrl, apiKey)
         val manifest = JSONObject(String(manifestBytes, Charsets.UTF_8))
         require(manifest.optString("format") == "facepack-manifest/1") {
             "无效的 manifest.json 格式"
@@ -49,6 +54,7 @@ class OtaSyncClient(private val store: FacePackStore) {
             if (store.activeMeta()?.packId != packId) {
                 store.activatePack(packId)
             }
+            store.lastSyncTimestampMs = System.currentTimeMillis()
             return SyncResult(
                 updated = false,
                 message = "已是最新版本（v${localMeta.revision}）",
@@ -61,7 +67,7 @@ class OtaSyncClient(private val store: FacePackStore) {
         val fullSha = fullObj.optString("sha256")
         val fullSize = fullObj.optLong("size_bytes", Long.MAX_VALUE)
 
-        // Try sequential differential patch chain if we already have this pack installed
+        // Attempt differential patch chain when local pack exists & chain is smaller than full pack
         if (localMeta != null) {
             val patchesArr = manifest.optJSONArray("patches")
             val patches = buildList {
@@ -84,38 +90,45 @@ class OtaSyncClient(private val store: FacePackStore) {
             val chain = findPatchChain(patches, localMeta.revision, latestRev)
             val chainBytes = chain?.sumOf { it.sizeBytes } ?: Long.MAX_VALUE
             if (!chain.isNullOrEmpty() && chainBytes < fullSize) {
-                var latestMeta = localMeta
-                for ((idx, step) in chain.withIndex()) {
-                    onProgress("正在下载差分补丁 ${idx + 1}/${chain.size}（v${step.fromRevision} → v${step.toRevision}）…")
-                    val patchUrl = resolveUrl(cleanUrl, step.file)
-                    val bytes = httpGet(patchUrl)
-                    if (step.sha256.isNotBlank()) {
-                        require(sha256Hex(bytes).equals(step.sha256, ignoreCase = true)) {
-                            "补丁校验失败 (SHA-256 mismatch): ${step.file}"
+                try {
+                    var latestMeta = localMeta
+                    for ((idx, step) in chain.withIndex()) {
+                        onProgress("正在下载差分补丁 ${idx + 1}/${chain.size}（v${step.fromRevision} → v${step.toRevision}）…")
+                        val patchUrl = resolveUrl(cleanUrl, step.file)
+                        val bytes = httpGetWithRetry(patchUrl, apiKey)
+                        if (step.sha256.isNotBlank()) {
+                            require(WorkerAuth.sha256Hex(bytes).equals(step.sha256, ignoreCase = true)) {
+                                "补丁校验失败 (SHA-256 mismatch): ${step.file}"
+                            }
                         }
+                        onProgress("正在合入增量补丁 v${step.fromRevision} → v${step.toRevision}…")
+                        latestMeta = store.applyPatchBytes(bytes).first
                     }
-                    onProgress("正在合并增量变更 v${step.fromRevision} → v${step.toRevision}…")
-                    latestMeta = store.applyPatchBytes(bytes).first
+                    store.lastSyncTimestampMs = System.currentTimeMillis()
+                    return SyncResult(
+                        updated = true,
+                        message = "差分增量更新完成（v${localMeta.revision} → v${latestMeta.revision}，仅下载 ${chainBytes / 1024} KB）",
+                        packMeta = latestMeta
+                    )
+                } catch (_: Exception) {
+                    // Self-healing fallback: if patch chain fails for any reason (corrupted local DB, etc.), pull full pack!
+                    onProgress("差分合入异常，自动切换全量自愈同步…")
                 }
-                return SyncResult(
-                    updated = true,
-                    message = "差分增量更新完成（v${localMeta.revision} → v${latestMeta.revision}，下载 ${chainBytes / 1024} KB）",
-                    packMeta = latestMeta
-                )
             }
         }
 
-        // Fallback: full pack download
+        // Full pack bootstrap / recovery (new phone, wiped data, or large version gap)
         onProgress("正在下载完整特征库 v$latestRev…")
         val fullUrl = resolveUrl(cleanUrl, fullFile)
-        val packBytes = httpGet(fullUrl)
+        val packBytes = httpGetWithRetry(fullUrl, apiKey)
         if (fullSha.isNotBlank()) {
-            require(sha256Hex(packBytes).equals(fullSha, ignoreCase = true)) {
+            require(WorkerAuth.sha256Hex(packBytes).equals(fullSha, ignoreCase = true)) {
                 "完整特征库校验失败 (SHA-256 mismatch)"
             }
         }
-        onProgress("正在加载特征库…")
+        onProgress("正在校验并原子加载特征库…")
         val imported = store.importFacePackBytes(packBytes)
+        store.lastSyncTimestampMs = System.currentTimeMillis()
         return SyncResult(
             updated = true,
             message = "已同步完整特征库「${imported.packName}」v${imported.revision}（${imported.entityCount} 人）",
@@ -143,15 +156,35 @@ class OtaSyncClient(private val store: FacePackStore) {
         return URI(baseUrl).resolve(relative).toString()
     }
 
-    private fun httpGet(urlStr: String): ByteArray {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+    private fun httpGetWithRetry(urlStr: String, apiKey: String, maxAttempts: Int = 2): ByteArray {
+        var lastError: Throwable? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                return httpGet(urlStr, apiKey)
+            } catch (e: Throwable) {
+                lastError = e
+                if (attempt < maxAttempts) {
+                    try { Thread.sleep(800L * attempt) } catch (_: InterruptedException) {}
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("网络下载失败")
+    }
+
+    private fun httpGet(urlStr: String, apiKey: String): ByteArray {
+        val url = URL(urlStr)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 12_000
-            readTimeout = 30_000
+            readTimeout = 35_000
             requestMethod = "GET"
             instanceFollowRedirects = true
+            WorkerAuth.applyAuthHeaders(this, "GET", url, null, apiKey)
         }
         try {
             val code = conn.responseCode
+            if (code == 401 || code == 403) {
+                throw IllegalStateException("同步鉴权失败 ($code)，请检查访问密钥")
+            }
             require(code in 200..299) { "HTTP 请求失败 ($code): $urlStr" }
             val out = ByteArrayOutputStream()
             conn.inputStream.use { inp ->
@@ -166,10 +199,5 @@ class OtaSyncClient(private val store: FacePackStore) {
         } finally {
             conn.disconnect()
         }
-    }
-
-    private fun sha256Hex(bytes: ByteArray): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        return md.digest(bytes).joinToString("") { "%02x".format(it) }
     }
 }

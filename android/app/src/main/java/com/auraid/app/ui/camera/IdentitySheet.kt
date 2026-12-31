@@ -54,9 +54,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.auraid.app.data.ActionResponse
+import com.auraid.app.data.ActionSpec
 import com.auraid.app.data.FaceEntity
 import com.auraid.app.data.FieldSpec
 import com.auraid.app.data.MatchResult
+import com.auraid.app.data.ResolvedEntitySchema
 import com.auraid.app.data.SchemaDef
 import com.auraid.app.ui.theme.AppleColors
 import com.auraid.app.ui.theme.AppleShapes
@@ -116,12 +119,21 @@ fun LiveIdentitySheet(
     visibleMatches: List<MatchResult>,
     schema: SchemaDef,
     expanded: Boolean,
+    activeActionId: String?,
+    actionLoading: Boolean,
+    actionResponse: ActionResponse?,
+    actionError: String?,
+    onRunAction: (FaceEntity, ActionSpec, Boolean) -> Unit,
     onToggleExpand: () -> Unit,
     onSelectMatch: (MatchResult) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val entity = match.entity
+    val resolved = remember(entity, schema) { schema.resolveFor(entity) }
+    val accent = remember(resolved.accentColorHex, entity.entityType) {
+        parseAccentColor(resolved.accentColorHex, entity.entityType)
+    }
 
     Column(
         modifier = modifier
@@ -218,7 +230,7 @@ fun LiveIdentitySheet(
                 avatarBytes = entity.avatarBytes,
                 size = 62.dp,
                 cornerRadius = 16.dp,
-                borderColor = AppleColors.SystemGreen.copy(alpha = 0.45f)
+                borderColor = accent.copy(alpha = 0.55f)
             )
 
             Spacer(modifier = Modifier.width(14.dp))
@@ -233,7 +245,7 @@ fun LiveIdentitySheet(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val sub = entity.fieldValue(schema.secondaryLabel ?: "passport_name")
+                val sub = entity.fieldValue(resolved.secondaryLabel ?: "passport_name")
                     ?.takeIf { !it.equals(entity.displayName, ignoreCase = true) }
                     ?: entity.subtitle
                 if (!sub.isNullOrBlank()) {
@@ -251,16 +263,17 @@ fun LiveIdentitySheet(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(AppleColors.SystemGreen)
+                            .background(accent)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     val statusLine = listOfNotNull(
+                        resolved.typeLabel,
                         entity.statusText,
                         "匹配 ${match.confidencePct.roundToInt()}%"
                     ).joinToString(" · ")
                     Text(
                         text = statusLine,
-                        color = AppleColors.SystemGreen,
+                        color = accent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         style = TabularNumStyle
@@ -308,11 +321,31 @@ fun LiveIdentitySheet(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Summary 2-column Apple Bento Grid
-        val summaryPairs = remember(entity, schema) {
-            resolveSummaryPairs(entity, schema)
+        // Summary 2-column Apple Bento Grid (type-aware: student vs teacher)
+        val summaryPairs = remember(entity, resolved) {
+            resolveSummaryPairs(entity, resolved)
         }
         BentoSummaryGrid(pairs = summaryPairs)
+
+        // Live Action Bar & Online Query Results (exams, attendance, schedule, teacher classes)
+        if (resolved.actions.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = if (expanded) 340.dp else 230.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                ActionModeSection(
+                    actions = resolved.actions,
+                    activeActionId = activeActionId,
+                    loading = actionLoading,
+                    response = actionResponse,
+                    error = actionError,
+                    onRunAction = { spec, force -> onRunAction(entity, spec, force) }
+                )
+            }
+        }
 
         // Expanded full sections (iOS Inset Grouped List)
         AnimatedVisibility(
@@ -328,7 +361,7 @@ fun LiveIdentitySheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 360.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(top = 14.dp)
             ) {
@@ -406,12 +439,12 @@ fun EntityFullSections(
     entity: FaceEntity,
     schema: SchemaDef
 ) {
-    val renderedKeys = remember(entity, schema) { HashSet<String>() }
-    val sectionsData = remember(entity, schema) {
+    val resolved = remember(entity, schema) { schema.resolveFor(entity) }
+    val sectionsData = remember(entity, resolved) {
         val list = ArrayList<Pair<String, List<Pair<String, String>>>>()
         val seen = HashSet<String>()
 
-        schema.sections.forEach { sec ->
+        resolved.sections.forEach { sec ->
             val items = sec.fields.mapNotNull { spec ->
                 val v = entity.fieldValue(spec.key)
                 if (v != null) {
@@ -426,11 +459,12 @@ fun EntityFullSections(
 
         // Catch-all for any unmapped raw keys so literally ALL information is visible
         val skipDerived = setOf(
+            "entity_type", "raw_id", "id",
             "course_display", "agency_display", "study_time_display", "period_display",
             "tuition_display", "tuition_fee_fmt", "dormitory_fee_fmt", "other_fees_fmt",
             "discount_fmt", "total_fee_fmt", "net_fee_fmt", "unpaid_fee_fmt",
             "payment_status_display", "room_display", "birthday_date",
-            "arrival_date_fmt", "departure_date_fmt"
+            "arrival_date_fmt", "departure_date_fmt", "is_aa_display"
         )
         val extras = entity.fields.entries
             .filter { (k, v) -> k !in seen && k !in skipDerived && v.isNotBlank() }
@@ -438,7 +472,6 @@ fun EntityFullSections(
         if (extras.isNotEmpty()) {
             list.add("其他原始字段" to extras)
         }
-        renderedKeys.addAll(seen)
         list
     }
 
@@ -497,14 +530,26 @@ fun EntityFullSections(
     }
 }
 
-private fun resolveSummaryPairs(entity: FaceEntity, schema: SchemaDef): List<Pair<String, String>> {
-    val specs: List<FieldSpec> = if (schema.summaryFields.isNotEmpty()) {
-        schema.summaryFields
+private fun resolveSummaryPairs(entity: FaceEntity, resolved: ResolvedEntitySchema): List<Pair<String, String>> {
+    val specs: List<FieldSpec> = if (resolved.summaryFields.isNotEmpty()) {
+        resolved.summaryFields
     } else {
         entity.fields.keys.take(8).map { FieldSpec(it, it) }
     }
     return specs.map { spec ->
         val value = entity.fieldValue(spec.key) ?: "—"
         spec.label to value
+    }
+}
+
+fun parseAccentColor(hex: String?, entityType: String?): Color {
+    if (!hex.isNullOrBlank()) {
+        runCatching {
+            return Color(android.graphics.Color.parseColor(hex))
+        }
+    }
+    return when (entityType?.lowercase()) {
+        "teacher" -> AppleColors.SystemBlue
+        else -> AppleColors.SystemGreen
     }
 }

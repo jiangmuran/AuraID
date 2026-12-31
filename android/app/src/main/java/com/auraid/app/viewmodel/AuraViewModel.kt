@@ -7,12 +7,15 @@ import androidx.camera.core.ImageProxy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.auraid.app.AuraIDApp
+import com.auraid.app.data.ActionResponse
+import com.auraid.app.data.ActionSpec
 import com.auraid.app.data.FaceEntity
 import com.auraid.app.data.MatchResult
 import com.auraid.app.data.PackMeta
 import com.auraid.app.engine.FrameAnalysisResult
 import com.auraid.app.engine.TrackedFace
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +40,10 @@ data class AuraUiState(
     val allEntities: List<FaceEntity> = emptyList(),
     val threshold: Float = 0.48f,
     val otaUrl: String = "",
+    val workerBaseUrl: String = "",
+    val workerApiKey: String = "",
+    val autoActionEnabled: Boolean = true,
+    val autoSyncIntervalHours: Int = 6,
     val showDiagnostics: Boolean = false,
     val trackedFaces: List<TrackedFace> = emptyList(),
     val frameWidth: Int = 480,
@@ -48,6 +55,11 @@ data class AuraUiState(
     val selectedMatch: MatchResult? = null,
     val sheetExpanded: Boolean = false,
     val directoryDetailEntity: FaceEntity? = null,
+    // Live Action Mode state
+    val activeActionId: String? = null,
+    val actionLoading: Boolean = false,
+    val actionResponse: ActionResponse? = null,
+    val actionError: String? = null,
     val busyMessage: String? = null,
     val bannerMessage: String? = null,
     val bannerIsError: Boolean = false
@@ -57,6 +69,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AuraIDApp
     private val store = app.store
     private val otaClient = app.otaClient
+    private val actionClient = app.actionClient
     private val engine = app.engine
 
     private val _ui = MutableStateFlow(AuraUiState())
@@ -67,6 +80,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     @Volatile
     private var manuallyPinnedEntityId: String? = null
+
+    @Volatile
+    private var lastAutoActionEntityId: String? = null
+
+    private var actionJob: Job? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -79,6 +97,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     allEntities = store.allEntities(),
                     threshold = store.similarityThreshold,
                     otaUrl = store.otaManifestUrl,
+                    workerBaseUrl = store.workerBaseUrl,
+                    workerApiKey = store.workerApiKey,
+                    autoActionEnabled = store.autoActionEnabled,
+                    autoSyncIntervalHours = store.autoSyncIntervalHours,
                     showDiagnostics = store.showDiagnostics
                 )
             }
@@ -89,7 +111,48 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     engineError = if (ok) null else engine.initError
                 )
             }
+
+            // Scheduled background auto-sync check (handles new phone / overdue periodic refresh silently)
+            maybeRunScheduledAutoSync()
         }
+    }
+
+    private fun maybeRunScheduledAutoSync() {
+        val intervalH = store.autoSyncIntervalHours
+        if (intervalH <= 0) return
+        val manifestUrl = resolveEffectiveSyncUrl() ?: return
+        val lastMs = store.lastSyncTimestampMs
+        val elapsedMs = System.currentTimeMillis() - lastMs
+        val due = store.activeMeta() == null || elapsedMs >= intervalH * 3_600_000L
+        if (!due) return
+
+        runCatching {
+            val res = otaClient.syncFromManifestUrl(manifestUrl, store.workerApiKey) {}
+            if (res.updated) {
+                engine.clearTracks()
+                actionClient.clearCache()
+                _ui.update {
+                    it.copy(
+                        activePack = res.packMeta ?: store.activeMeta(),
+                        installedPacks = store.listInstalledPacks(),
+                        allEntities = store.allEntities()
+                    )
+                }
+                showBanner(res.message, isError = false)
+            }
+        }
+    }
+
+    private fun resolveEffectiveSyncUrl(): String? {
+        val worker = store.workerBaseUrl.trim().trimEnd('/')
+        if (worker.startsWith("http://") || worker.startsWith("https://")) {
+            return "$worker/v1/sync/manifest.json"
+        }
+        val ota = store.otaManifestUrl.trim()
+        if (ota.startsWith("http://") || ota.startsWith("https://")) {
+            return ota
+        }
+        return null
     }
 
     fun analyzeCameraFrame(imageProxy: ImageProxy) {
@@ -98,7 +161,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val now = SystemClock.elapsedRealtime()
         val matchedFaces = result.faces.filter { it.match != null }
 
+        var newlySelectedEntity: FaceEntity? = null
+
         _ui.update { state ->
+            val prevEntityId = state.selectedMatch?.entity?.entityId
             var nextSelected = state.selectedMatch
             val pinnedId = manuallyPinnedEntityId
 
@@ -114,10 +180,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     ?: currentStillVisible
                     ?: matchedFaces.maxByOrNull { it.rect.width * it.rect.height }?.match
             } else if (!state.sheetExpanded && pinnedId == null && nextSelected != null) {
-                // Keep card calmly visible for 2.2s after face leaves frame so user can read it
-                if (now - lastMatchedAt > 2_200L) {
+                if (now - lastMatchedAt > 2_400L) {
                     nextSelected = null
                 }
+            }
+
+            val nextId = nextSelected?.entity?.entityId
+            val entityChanged = nextId != prevEntityId
+            if (entityChanged && nextSelected != null) {
+                newlySelectedEntity = nextSelected.entity
             }
 
             state.copy(
@@ -128,21 +199,87 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 fps = result.fps,
                 trackLatencyMs = result.trackLatencyMs,
                 extractLatencyMs = result.extractLatencyMs ?: state.extractLatencyMs,
-                selectedMatch = nextSelected
+                selectedMatch = nextSelected,
+                activeActionId = if (entityChanged) null else state.activeActionId,
+                actionResponse = if (entityChanged) null else state.actionResponse,
+                actionError = if (entityChanged) null else state.actionError,
+                actionLoading = if (entityChanged) false else state.actionLoading
             )
+        }
+
+        val fresh = newlySelectedEntity
+        if (fresh != null) {
+            maybeAutoTriggerAction(fresh)
+        }
+    }
+
+    private fun maybeAutoTriggerAction(entity: FaceEntity) {
+        val state = _ui.value
+        if (!state.autoActionEnabled) return
+        if (state.workerBaseUrl.isBlank()) return
+        if (lastAutoActionEntityId == entity.entityId) return
+        val schema = state.activePack?.schemaDef ?: return
+        val autoAction = schema.resolveFor(entity).actions.firstOrNull { it.autoFetch } ?: return
+        lastAutoActionEntityId = entity.entityId
+        runAction(entity, autoAction, forceRefresh = false)
+    }
+
+    fun runAction(entity: FaceEntity, action: ActionSpec, forceRefresh: Boolean = false) {
+        actionJob?.cancel()
+        actionJob = viewModelScope.launch(Dispatchers.IO) {
+            _ui.update {
+                it.copy(
+                    activeActionId = action.id,
+                    actionLoading = true,
+                    actionError = null
+                )
+            }
+            try {
+                val resp = actionClient.execute(entity, action, forceRefresh = forceRefresh)
+                _ui.update {
+                    it.copy(
+                        activeActionId = action.id,
+                        actionLoading = false,
+                        actionResponse = resp,
+                        actionError = null
+                    )
+                }
+            } catch (e: Throwable) {
+                _ui.update {
+                    it.copy(
+                        activeActionId = action.id,
+                        actionLoading = false,
+                        actionResponse = null,
+                        actionError = e.message ?: "在线查询失败"
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearActionPanel() {
+        actionJob?.cancel()
+        _ui.update {
+            it.copy(activeActionId = null, actionLoading = false, actionResponse = null, actionError = null)
         }
     }
 
     fun toggleCamera() {
         engine.clearTracks()
         manuallyPinnedEntityId = null
+        lastAutoActionEntityId = null
+        actionJob?.cancel()
         _ui.update {
             it.copy(
                 isFrontCamera = !it.isFrontCamera,
                 torchEnabled = false,
                 trackedFaces = emptyList(),
                 selectedMatch = null,
-                sheetExpanded = false
+                sheetExpanded = false,
+                activeActionId = null,
+                actionResponse = null,
+                actionError = null,
+                actionLoading = false
             )
         }
     }
@@ -152,9 +289,25 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectFaceMatch(match: MatchResult) {
+        val changed = _ui.value.selectedMatch?.entity?.entityId != match.entity.entityId
         manuallyPinnedEntityId = match.entity.entityId
         lastMatchedAt = SystemClock.elapsedRealtime()
-        _ui.update { it.copy(selectedMatch = match) }
+        if (changed) {
+            actionJob?.cancel()
+            lastAutoActionEntityId = null
+        }
+        _ui.update {
+            it.copy(
+                selectedMatch = match,
+                activeActionId = if (changed) null else it.activeActionId,
+                actionResponse = if (changed) null else it.actionResponse,
+                actionError = if (changed) null else it.actionError,
+                actionLoading = if (changed) false else it.actionLoading
+            )
+        }
+        if (changed) {
+            maybeAutoTriggerAction(match.entity)
+        }
     }
 
     fun setSheetExpanded(expanded: Boolean) {
@@ -163,15 +316,45 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissSelectedMatch() {
         manuallyPinnedEntityId = null
-        _ui.update { it.copy(selectedMatch = null, sheetExpanded = false) }
+        lastAutoActionEntityId = null
+        actionJob?.cancel()
+        _ui.update {
+            it.copy(
+                selectedMatch = null,
+                sheetExpanded = false,
+                activeActionId = null,
+                actionResponse = null,
+                actionError = null,
+                actionLoading = false
+            )
+        }
     }
 
     fun navigateTo(screen: ActiveScreen) {
-        _ui.update { it.copy(activeScreen = screen, directoryDetailEntity = null) }
+        _ui.update {
+            it.copy(
+                activeScreen = screen,
+                directoryDetailEntity = null,
+                activeActionId = null,
+                actionResponse = null,
+                actionError = null,
+                actionLoading = false
+            )
+        }
     }
 
     fun openDirectoryEntity(entity: FaceEntity?) {
-        _ui.update { it.copy(directoryDetailEntity = entity) }
+        actionJob?.cancel()
+        lastAutoActionEntityId = null
+        _ui.update {
+            it.copy(
+                directoryDetailEntity = entity,
+                activeActionId = null,
+                actionResponse = null,
+                actionError = null,
+                actionLoading = false
+            )
+        }
     }
 
     fun updateThreshold(value: Float) {
@@ -184,9 +367,26 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(showDiagnostics = show) }
     }
 
-    fun updateOtaUrl(url: String) {
-        store.otaManifestUrl = url
-        _ui.update { it.copy(otaUrl = url) }
+    fun saveWorkerConfig(baseUrl: String, apiKey: String) {
+        store.workerBaseUrl = baseUrl
+        store.workerApiKey = apiKey
+        actionClient.clearCache()
+        _ui.update {
+            it.copy(
+                workerBaseUrl = store.workerBaseUrl,
+                workerApiKey = store.workerApiKey
+            )
+        }
+    }
+
+    fun updateAutoAction(enabled: Boolean) {
+        store.autoActionEnabled = enabled
+        _ui.update { it.copy(autoActionEnabled = enabled) }
+    }
+
+    fun updateAutoSyncInterval(hours: Int) {
+        store.autoSyncIntervalHours = hours
+        _ui.update { it.copy(autoSyncIntervalHours = hours) }
     }
 
     fun importFile(uri: Uri) {
@@ -195,6 +395,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val outcome = store.importFromUri(uri)
                 engine.clearTracks()
+                actionClient.clearCache()
                 manuallyPinnedEntityId = null
                 _ui.update {
                     it.copy(
@@ -220,6 +421,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val meta = store.activatePack(packId)
                 engine.clearTracks()
+                actionClient.clearCache()
                 manuallyPinnedEntityId = null
                 _ui.update {
                     it.copy(
@@ -243,6 +445,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val nextActive = store.deletePack(packId)
             engine.clearTracks()
+            actionClient.clearCache()
             manuallyPinnedEntityId = null
             _ui.update {
                 it.copy(
@@ -257,23 +460,36 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun syncFromWorker(baseUrl: String, apiKey: String) {
+        saveWorkerConfig(baseUrl, apiKey)
+        val cleanBase = store.workerBaseUrl
+        if (cleanBase.isBlank()) {
+            showBanner("请先填写 Cloudflare Worker 网关地址", isError = true)
+            return
+        }
+        syncOta("$cleanBase/v1/sync/manifest.json")
+    }
+
     fun syncOta(urlOverride: String? = null) {
         val targetUrl = (urlOverride ?: _ui.value.otaUrl).trim()
         if (targetUrl.isBlank()) {
-            showBanner("请先填写静态更新清单 URL (manifest.json)", isError = true)
+            showBanner("请先填写同步清单 URL (manifest.json)", isError = true)
             return
         }
-        store.otaManifestUrl = targetUrl
-        _ui.update { it.copy(otaUrl = targetUrl) }
+        if (!targetUrl.endsWith("/v1/sync/manifest.json")) {
+            store.otaManifestUrl = targetUrl
+            _ui.update { it.copy(otaUrl = targetUrl) }
+        }
 
         viewModelScope.launch(Dispatchers.IO) {
-            _ui.update { it.copy(busyMessage = "正在连接更新源…") }
+            _ui.update { it.copy(busyMessage = "正在连接云端同步…") }
             try {
-                val res = otaClient.syncFromManifestUrl(targetUrl) { progress ->
+                val res = otaClient.syncFromManifestUrl(targetUrl, store.workerApiKey) { progress ->
                     _ui.update { it.copy(busyMessage = progress) }
                 }
                 if (res.updated) {
                     engine.clearTracks()
+                    actionClient.clearCache()
                     manuallyPinnedEntityId = null
                 }
                 _ui.update {

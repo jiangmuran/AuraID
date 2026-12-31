@@ -59,6 +59,36 @@ class FacePackStore(private val context: Context) {
             prefs.edit().putString(KEY_OTA_URL, value.trim()).apply()
         }
 
+    var workerBaseUrl: String
+        get() = prefs.getString(KEY_WORKER_URL, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_WORKER_URL, value.trim().trimEnd('/')).apply()
+        }
+
+    var workerApiKey: String
+        get() = prefs.getString(KEY_WORKER_KEY, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_WORKER_KEY, value.trim()).apply()
+        }
+
+    var autoActionEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ACTION, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_ACTION, value).apply()
+        }
+
+    var autoSyncIntervalHours: Int
+        get() = prefs.getInt(KEY_AUTO_SYNC_HOURS, 6)
+        set(value) {
+            prefs.edit().putInt(KEY_AUTO_SYNC_HOURS, value).apply()
+        }
+
+    var lastSyncTimestampMs: Long
+        get() = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_SYNC_MS, value).apply()
+        }
+
     var showDiagnostics: Boolean
         get() = prefs.getBoolean(KEY_DIAG, false)
         set(value) {
@@ -508,6 +538,11 @@ class FacePackStore(private val context: Context) {
         private const val KEY_ACTIVE_PACK_ID = "active_pack_id"
         private const val KEY_THRESHOLD = "similarity_threshold"
         private const val KEY_OTA_URL = "ota_manifest_url"
+        private const val KEY_WORKER_URL = "worker_base_url"
+        private const val KEY_WORKER_KEY = "worker_api_key"
+        private const val KEY_AUTO_ACTION = "auto_action_enabled"
+        private const val KEY_AUTO_SYNC_HOURS = "auto_sync_interval_hours"
+        private const val KEY_LAST_SYNC_MS = "last_sync_timestamp_ms"
         private const val KEY_DIAG = "show_diagnostics"
     }
 }

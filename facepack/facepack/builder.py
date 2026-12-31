@@ -180,9 +180,9 @@ def build_facepack(
     corrupt_img: List[Dict[str, Any]] = []
 
     for idx, rec in enumerate(records, 1):
-        eid = _resolve_field(rec, id_col, ("entity_id", "student_id", "employee_id", "user_id", "id")) or str(idx)
-        display_name = _resolve_field(rec, name_col, ("display_name", "name", "full_name", "passport_name")) or eid
-        subtitle = _resolve_field(rec, subtitle_col, ("subtitle", "passport_name", "title", "department", "nationality"))
+        eid = _resolve_field(rec, id_col, ("entity_id", "student_id", "teacher_id", "employee_id", "user_id", "id")) or str(idx)
+        display_name = _resolve_field(rec, name_col, ("display_name", "name", "teacher_name", "full_name", "passport_name")) or eid
+        subtitle = _resolve_field(rec, subtitle_col, ("subtitle", "passport_name", "teacher_name", "title", "department", "nationality"))
         if subtitle and subtitle.lower() == display_name.lower():
             subtitle = None
         status_text = _resolve_field(rec, status_col, ("status_text", "st_status", "status"))
@@ -196,6 +196,10 @@ def build_facepack(
             if cv is not None:
                 fields[k] = cv
         fields.setdefault("id", eid)
+        if clean_str(rec.get("entity_type")):
+            fields["entity_type"] = str(rec["entity_type"]).strip()
+        if clean_str(rec.get("raw_id")):
+            fields["raw_id"] = str(rec["raw_id"]).strip()
         fields_json = json.dumps(fields, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
         photo_rels = _extract_photo_list(rec, photo_col)

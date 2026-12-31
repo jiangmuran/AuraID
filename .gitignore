@@ -34,6 +34,10 @@ secrets.json
 /output/
 /deliverables/
 
+# Worker / Node
+worker/node_modules/
+worker/.wrangler/
+
 # OS
 .DS_Store
 Thumbs.db

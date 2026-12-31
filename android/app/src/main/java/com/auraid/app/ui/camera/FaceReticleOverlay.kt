@@ -106,10 +106,15 @@ fun FaceReticleOverlay(
                 val boxH = (bottom - top).coerceAtLeast(48f)
                 val match = face.match
                 val isSelected = match != null && match.entity.entityId == selectedEntityId
+                val typeAccent = if (match?.entity?.entityType == "teacher") {
+                    AppleColors.SystemBlue
+                } else {
+                    AppleColors.SystemGreen
+                }
 
                 val bracketColor by animateColorAsState(
                     targetValue = when {
-                        match != null && isSelected -> AppleColors.SystemGreen
+                        match != null && isSelected -> typeAccent
                         match != null -> Color.White.copy(alpha = 0.92f)
                         else -> AppleColors.CameraGold
                     },
@@ -212,11 +217,17 @@ fun FaceReticleOverlay(
                             ) { onSelectMatch(match) }
                     )
 
+                    val typeTag = when (match.entity.entityType) {
+                        "teacher" -> "教师"
+                        "student" -> "学生"
+                        else -> null
+                    }
                     val metaLine = listOfNotNull(
-                        match.entity.fieldValue("nationality"),
+                        typeTag,
+                        match.entity.fieldValue("nationality") ?: match.entity.fieldValue("course_assigned"),
                         match.entity.fieldValue("course_display") ?: match.entity.fieldValue("course_name")
-                            ?: match.entity.fieldValue("department"),
-                        match.entity.statusText
+                            ?: match.entity.fieldValue("teaching_subjects")
+                            ?: match.entity.fieldValue("department")
                     ).joinToString(" · ")
 
                     Column(
@@ -227,7 +238,7 @@ fun FaceReticleOverlay(
                             .background(AppleColors.SurfaceGlass)
                             .border(
                                 width = 0.6.dp,
-                                color = if (isSelected) AppleColors.SystemGreen.copy(alpha = 0.55f)
+                                color = if (isSelected) typeAccent.copy(alpha = 0.65f)
                                 else AppleColors.HairlineBorder,
                                 shape = AppleShapes.Control
                             )
@@ -251,7 +262,7 @@ fun FaceReticleOverlay(
                                 } else {
                                     "${match.confidencePct.roundToInt()}%"
                                 },
-                                color = AppleColors.SystemGreen,
+                                color = typeAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = TabularNumStyle

@@ -1,0 +1,32 @@
+name = "auraid-gateway"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Scheduled check every 30 minutes for new photos / updated student & teacher records
+[triggers]
+crons = ["*/30 * * * *"]
+
+[vars]
+UPSTREAM_BASE_URL = "https://your-upstream-host.example.com"
+UPSTREAM_LOGIN_PATH = "/login_process.php"
+SESSION_TTL_SECONDS = "21600"
+ALLOWED_CLOCK_SKEW_SECONDS = "300"
+
+# Bindings — create with:
+#   wrangler kv namespace create AURA_KV
+#   wrangler r2 bucket create auraid-packs
+[[kv_namespaces]]
+binding = "AURA_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[[r2_buckets]]
+binding = "AURA_R2"
+bucket_name = "auraid-packs"
+
+# Secrets (set via `wrangler secret put <NAME>`, NEVER hardcode here):
+#   CLIENT_API_KEY       - Shared secret used by AuraID Android App (HMAC-SHA256 & X-Aura-Key)
+#   ADMIN_PUBLISH_KEY    - Secret used by CI / Python facepack publisher to upload to R2
+#   UPSTREAM_USERNAME    - Upstream admin portal username
+#   UPSTREAM_PASSWORD    - Upstream admin portal password
+#   BUILD_DISPATCH_URL   - Optional webhook or GitHub workflow_dispatch URL to trigger embedding build
+#   BUILD_DISPATCH_TOKEN - Optional Bearer token for BUILD_DISPATCH_URL

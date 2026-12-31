@@ -184,6 +184,7 @@ private fun AuraRoot(viewModel: AuraViewModel) {
                         onOpenLibrary = { viewModel.navigateTo(ActiveScreen.LIBRARY) },
                         onImportFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                         onSelectMatch = viewModel::selectFaceMatch,
+                        onRunAction = viewModel::runAction,
                         onToggleSheetExpand = { viewModel.setSheetExpanded(!ui.sheetExpanded) },
                         onDismissSheet = viewModel::dismissSelectedMatch
                     )
@@ -195,6 +196,12 @@ private fun AuraRoot(viewModel: AuraViewModel) {
                         onBack = { viewModel.navigateTo(ActiveScreen.CAMERA) },
                         onImportFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                         onSyncOta = viewModel::syncOta,
+                        onSaveAndSyncWorker = viewModel::syncFromWorker,
+                        onSaveWorkerConfig = { u, k ->
+                            viewModel.saveWorkerConfig(u, k)
+                        },
+                        onToggleAutoAction = viewModel::updateAutoAction,
+                        onSelectAutoSyncInterval = viewModel::updateAutoSyncInterval,
                         onActivatePack = viewModel::activatePack,
                         onDeletePack = viewModel::deletePack,
                         onOpenDirectory = { viewModel.navigateTo(ActiveScreen.DIRECTORY) },
@@ -209,6 +216,11 @@ private fun AuraRoot(viewModel: AuraViewModel) {
                         entities = ui.allEntities,
                         schema = ui.activePack?.schemaDef ?: SchemaDef.defaultSchema(),
                         selectedEntity = ui.directoryDetailEntity,
+                        activeActionId = ui.activeActionId,
+                        actionLoading = ui.actionLoading,
+                        actionResponse = ui.actionResponse,
+                        actionError = ui.actionError,
+                        onRunAction = viewModel::runAction,
                         onSelectEntity = viewModel::openDirectoryEntity,
                         onBack = { viewModel.navigateTo(ActiveScreen.LIBRARY) }
                     )
@@ -308,6 +320,7 @@ private fun CameraStage(
     onOpenLibrary: () -> Unit,
     onImportFile: () -> Unit,
     onSelectMatch: (com.auraid.app.data.MatchResult) -> Unit,
+    onRunAction: (com.auraid.app.data.FaceEntity, com.auraid.app.data.ActionSpec, Boolean) -> Unit,
     onToggleSheetExpand: () -> Unit,
     onDismissSheet: () -> Unit
 ) {
@@ -613,6 +626,11 @@ private fun CameraStage(
                     visibleMatches = visibleMatches,
                     schema = ui.activePack?.schemaDef ?: SchemaDef.defaultSchema(),
                     expanded = ui.sheetExpanded,
+                    activeActionId = ui.activeActionId,
+                    actionLoading = ui.actionLoading,
+                    actionResponse = ui.actionResponse,
+                    actionError = ui.actionError,
+                    onRunAction = onRunAction,
                     onToggleExpand = onToggleSheetExpand,
                     onSelectMatch = onSelectMatch,
                     onDismiss = onDismissSheet

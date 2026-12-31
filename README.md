@@ -21,7 +21,9 @@ AuraID/
 ├── docs/
 │   ├── FACEPACK_SPEC.md          # .facepack / .facepatch / manifest.json 完整规范
 │   ├── IMAGE_PREPROCESSING.md    # 多系统图片预处理标准与质检指南
+│   ├── WORKER_AND_ACTIONS.md     # Action 实时查询协议与 Cloudflare Worker 部署指南
 │   └── DEBUGGING.md              # 端到端调试手册（阈值调优、旋转校准、ADB 日志、OTA 联调）
+├── worker/                       # Cloudflare Worker 边缘代理（无 Referer 匿名转发 + R2 差分同步 + Cron 检测）
 ├── examples/
 │   ├── employee_roster/          # 企业员工 CSV + 自定义 schema.json 示例（含一人多照）
 │   ├── campus_roster/            # 校园学生 JSON + schema.json 示例

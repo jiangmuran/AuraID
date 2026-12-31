@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,6 +71,10 @@ fun LibraryScreen(
     onBack: () -> Unit,
     onImportFile: () -> Unit,
     onSyncOta: (String) -> Unit,
+    onSaveAndSyncWorker: (String, String) -> Unit,
+    onSaveWorkerConfig: (String, String) -> Unit,
+    onToggleAutoAction: (Boolean) -> Unit,
+    onSelectAutoSyncInterval: (Int) -> Unit,
     onActivatePack: (String) -> Unit,
     onDeletePack: (String) -> Unit,
     onOpenDirectory: () -> Unit,
@@ -76,6 +82,9 @@ fun LibraryScreen(
     onToggleDiagnostics: (Boolean) -> Unit
 ) {
     var otaInput by remember(ui.otaUrl) { mutableStateOf(ui.otaUrl) }
+    var workerUrlInput by remember(ui.workerBaseUrl) { mutableStateOf(ui.workerBaseUrl) }
+    var workerKeyInput by remember(ui.workerApiKey) { mutableStateOf(ui.workerApiKey) }
+    var showKey by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -160,8 +169,194 @@ fun LibraryScreen(
                 }
             }
 
-            // Section 2: Import & Differential Update
-            AppleSection(title = "导入与差分增量更新") {
+            // Section 2: Cloudflare Worker Gateway (Action Mode + Scheduled Authenticated Sync)
+            AppleSection(title = "云端网关 · Action 实时查询与定时同步") {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "Cloudflare Worker 地址",
+                        color = AppleColors.LabelSecondary,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AppleShapes.Control)
+                            .background(AppleColors.SurfaceSecondary)
+                            .border(0.5.dp, AppleColors.HairlineBorder, AppleShapes.Control)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (workerUrlInput.isEmpty()) {
+                            Text(
+                                text = "https://auraid-gateway.your-name.workers.dev",
+                                color = AppleColors.LabelTertiary,
+                                fontSize = 13.5.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = workerUrlInput,
+                            onValueChange = { workerUrlInput = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = AppleColors.LabelPrimary, fontSize = 13.5.sp),
+                            cursorBrush = SolidColor(AppleColors.SystemBlue),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "访问密钥 (HMAC-SHA256)",
+                            color = AppleColors.LabelSecondary,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = if (showKey) "隐藏" else "显示",
+                            color = AppleColors.SystemBlue,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { showKey = !showKey }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AppleShapes.Control)
+                            .background(AppleColors.SurfaceSecondary)
+                            .border(0.5.dp, AppleColors.HairlineBorder, AppleShapes.Control)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (workerKeyInput.isEmpty()) {
+                            Text(
+                                text = "CLIENT_API_KEY",
+                                color = AppleColors.LabelTertiary,
+                                fontSize = 13.5.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = workerKeyInput,
+                            onValueChange = { workerKeyInput = it },
+                            singleLine = true,
+                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            textStyle = TextStyle(color = AppleColors.LabelPrimary, fontSize = 13.5.sp),
+                            cursorBrush = SolidColor(AppleColors.SystemBlue),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(AppleShapes.Control)
+                                .background(AppleColors.SurfaceSecondary)
+                                .border(0.5.dp, AppleColors.HairlineBorder, AppleShapes.Control)
+                                .clickable { onSaveWorkerConfig(workerUrlInput, workerKeyInput) }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "仅保存配置",
+                                color = AppleColors.LabelPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .clip(AppleShapes.Control)
+                                .background(AppleColors.SystemBlue)
+                                .clickable { onSaveAndSyncWorker(workerUrlInput, workerKeyInput) }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "保存并从 Worker 同步",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                AppleSeparator()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "识别后自动查询 (Auto Action)",
+                            color = AppleColors.LabelPrimary,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = "锁定人脸后自动通过 Worker 拉取学业总览/在教学生",
+                            color = AppleColors.LabelSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = ui.autoActionEnabled,
+                        onCheckedChange = onToggleAutoAction,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = AppleColors.SystemGreen,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = AppleColors.SurfaceSecondary
+                        )
+                    )
+                }
+                AppleSeparator()
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                    Text(
+                        text = "定时检查特征库更新",
+                        color = AppleColors.LabelPrimary,
+                        fontSize = 15.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val intervals = listOf(0 to "手动", 1 to "1小时", 6 to "6小时", 24 to "24小时")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        intervals.forEach { (hrs, lbl) ->
+                            val selected = ui.autoSyncIntervalHours == hrs
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(AppleShapes.Control)
+                                    .background(if (selected) AppleColors.SystemBlue else AppleColors.SurfaceSecondary)
+                                    .clickable { onSelectAutoSyncInterval(hrs) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    color = if (selected) Color.White else AppleColors.LabelSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section 3: Local File Import & Static Manifest Sync
+            AppleSection(title = "本地导入与静态源同步") {
                 AppleActionRow(
                     icon = Icons.Rounded.FileUpload,
                     iconBg = AppleColors.SystemBlue,

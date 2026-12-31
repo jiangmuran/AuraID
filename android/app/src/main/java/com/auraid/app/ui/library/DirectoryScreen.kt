@@ -44,8 +44,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.auraid.app.data.ActionResponse
+import com.auraid.app.data.ActionSpec
 import com.auraid.app.data.FaceEntity
 import com.auraid.app.data.SchemaDef
+import com.auraid.app.ui.camera.ActionModeSection
 import com.auraid.app.ui.camera.EntityFullSections
 import com.auraid.app.ui.camera.EntityPortrait
 import com.auraid.app.ui.theme.AppleColors
@@ -61,6 +64,11 @@ fun DirectoryScreen(
     entities: List<FaceEntity>,
     schema: SchemaDef,
     selectedEntity: FaceEntity?,
+    activeActionId: String?,
+    actionLoading: Boolean,
+    actionResponse: ActionResponse?,
+    actionError: String?,
+    onRunAction: (FaceEntity, ActionSpec, Boolean) -> Unit,
     onSelectEntity: (FaceEntity?) -> Unit,
     onBack: () -> Unit
 ) {
@@ -68,6 +76,11 @@ fun DirectoryScreen(
         DirectoryDetailView(
             entity = selectedEntity,
             schema = schema,
+            activeActionId = activeActionId,
+            actionLoading = actionLoading,
+            actionResponse = actionResponse,
+            actionError = actionError,
+            onRunAction = onRunAction,
             onBack = { onSelectEntity(null) }
         )
         return
@@ -240,8 +253,14 @@ fun DirectoryScreen(
 private fun DirectoryDetailView(
     entity: FaceEntity,
     schema: SchemaDef,
+    activeActionId: String?,
+    actionLoading: Boolean,
+    actionResponse: ActionResponse?,
+    actionError: String?,
+    onRunAction: (FaceEntity, ActionSpec, Boolean) -> Unit,
     onBack: () -> Unit
 ) {
+    val resolved = remember(entity, schema) { schema.resolveFor(entity) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -312,6 +331,17 @@ private fun DirectoryDetailView(
                         fontSize = 14.sp
                     )
                 }
+            }
+
+            if (resolved.actions.isNotEmpty()) {
+                ActionModeSection(
+                    actions = resolved.actions,
+                    activeActionId = activeActionId,
+                    loading = actionLoading,
+                    response = actionResponse,
+                    error = actionError,
+                    onRunAction = { spec, force -> onRunAction(entity, spec, force) }
+                )
             }
 
             EntityFullSections(entity = entity, schema = schema)

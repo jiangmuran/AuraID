@@ -1,0 +1,38 @@
+{
+  "primary_label": "name",
+  "secondary_label": "english_name",
+  "highlight_fields": [
+    {"key": "status", "label": "状态", "kind": "status"},
+    {"key": "department", "label": "部门"},
+    {"key": "title", "label": "职位"}
+  ],
+  "summary_fields": [
+    {"key": "employee_id", "label": "工号"},
+    {"key": "status", "label": "状态"},
+    {"key": "department", "label": "部门"},
+    {"key": "title", "label": "职位"},
+    {"key": "office", "label": "办公地点"},
+    {"key": "phone", "label": "联系电话"}
+  ],
+  "sections": [
+    {
+      "title": "员工信息",
+      "fields": [
+        {"key": "employee_id", "label": "工号"},
+        {"key": "name", "label": "姓名"},
+        {"key": "english_name", "label": "英文名"},
+        {"key": "status", "label": "在职状态"},
+        {"key": "department", "label": "所属部门"},
+        {"key": "title", "label": "职位"},
+        {"key": "office", "label": "办公地点"}
+      ]
+    },
+    {
+      "title": "联系方式",
+      "fields": [
+        {"key": "email", "label": "邮箱"},
+        {"key": "phone", "label": "电话"}
+      ]
+    }
+  ]
+}

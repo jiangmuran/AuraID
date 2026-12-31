@@ -1,0 +1,11 @@
+[
+  {
+    "id": "VIP-01",
+    "name": "Alex Rivera",
+    "company": "Northstar Labs",
+    "status": "VIP Guest",
+    "host": "Liam Zhang",
+    "valid_until": "2026-12-31",
+    "photo": "vip01.jpg"
+  }
+]

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auraid-facepack"
+version = "1.1.0"
+description = "Universal FacePack (.facepack / .facepatch) builder, image preprocessor, and differential OTA toolchain for InspireFace & InsightFace."
+readme = "../README.md"
+requires-python = ">=3.9,<3.14"
+license = {text = "Apache-2.0"}
+dependencies = [
+    "inspireface>=1.2.4",
+    "numpy>=1.24",
+    "opencv-python-headless>=4.8",
+    "pillow>=10.0",
+]
+
+[project.scripts]
+facepack = "facepack.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["facepack*"]

@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/app/build/
+android/build/
+*.iml
+.idea/
+*.keystore
+*.jks
+*.apk
+*.aab
+
+# Data & Biometric Artifacts (NEVER commit real user data or credentials)
+*.facepack
+*.facepatch
+*.db
+*.sqlite
+*.sqlite3
+config.json
+secrets.json
+/photos/
+/data/
+/output/
+/deliverables/
+
+# OS
+.DS_Store
+Thumbs.db

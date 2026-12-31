@@ -1,0 +1,3 @@
+-keep class com.insightface.sdk.inspireface.** { *; }
+-keepclassmembers class com.insightface.sdk.inspireface.** { *; }
+-dontwarn com.insightface.sdk.inspireface.**

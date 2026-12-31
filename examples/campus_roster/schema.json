@@ -1,0 +1,41 @@
+{
+  "primary_label": "name",
+  "secondary_label": "passport_name",
+  "highlight_fields": [
+    {"key": "st_status", "label": "就读状态", "kind": "status"},
+    {"key": "nationality", "label": "国籍"},
+    {"key": "course_display", "label": "课程"}
+  ],
+  "summary_fields": [
+    {"key": "student_id", "label": "用户 ID"},
+    {"key": "st_status", "label": "就读状态"},
+    {"key": "nationality", "label": "国籍"},
+    {"key": "course_display", "label": "课程"},
+    {"key": "agency_display", "label": "中介"},
+    {"key": "study_time_display", "label": "时间"},
+    {"key": "tuition_display", "label": "学费"},
+    {"key": "room_display", "label": "宿舍"}
+  ],
+  "sections": [
+    {
+      "title": "身份与就读",
+      "fields": [
+        {"key": "student_id", "label": "用户 ID"},
+        {"key": "name", "label": "姓名"},
+        {"key": "passport_name", "label": "护照名"},
+        {"key": "nationality", "label": "国籍"},
+        {"key": "st_status", "label": "就读状态"},
+        {"key": "course_display", "label": "课程"},
+        {"key": "study_time_display", "label": "就读时间"},
+        {"key": "room_display", "label": "宿舍"}
+      ]
+    },
+    {
+      "title": "中介与学费",
+      "fields": [
+        {"key": "agency_display", "label": "中介"},
+        {"key": "tuition_display", "label": "学费"}
+      ]
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -152,6 +153,31 @@ private fun AuraRoot(viewModel: AuraViewModel) {
     LaunchedEffect(Unit) {
         if (!hasCameraPermission) {
             permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    // Handle Android system back button / edge-swipe back across all in-app screens & sheets
+    val canHandleBack = ui.activeScreen != ActiveScreen.CAMERA ||
+        ui.sheetExpanded ||
+        ui.selectedMatch != null
+
+    BackHandler(enabled = canHandleBack) {
+        when {
+            ui.activeScreen == ActiveScreen.DIRECTORY && ui.directoryDetailEntity != null -> {
+                viewModel.openDirectoryEntity(null)
+            }
+            ui.activeScreen == ActiveScreen.DIRECTORY -> {
+                viewModel.navigateTo(ActiveScreen.LIBRARY)
+            }
+            ui.activeScreen == ActiveScreen.LIBRARY -> {
+                viewModel.navigateTo(ActiveScreen.CAMERA)
+            }
+            ui.sheetExpanded -> {
+                viewModel.setSheetExpanded(false)
+            }
+            ui.selectedMatch != null -> {
+                viewModel.dismissSelectedMatch()
+            }
         }
     }
 
